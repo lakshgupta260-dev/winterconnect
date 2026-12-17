@@ -1,6 +1,7 @@
 import {
   AuthenticationDetails,
   CognitoUser,
+  CognitoUserAttribute,
   CognitoUserPool,
   CognitoUserSession,
 } from "amazon-cognito-identity-js";
@@ -120,4 +121,87 @@ export function restoreCognitoSession(): Promise<AuthUser | null> {
 export function signOutCognito(): void {
   if (!isCognitoConfigured()) return;
   getUserPool().getCurrentUser()?.signOut();
+}
+
+export function signUpWithCognito(params: {
+  email: string;
+  password: string;
+  name: string;
+  ngoId: string;
+}): Promise<{ userConfirmed: boolean; destination?: string }> {
+  const pool = getUserPool();
+  const cleanEmail = params.email.trim().toLowerCase();
+  const attrs = [
+    new CognitoUserAttribute({ Name: "email", Value: cleanEmail }),
+    new CognitoUserAttribute({ Name: "name", Value: params.name.trim() }),
+    new CognitoUserAttribute({ Name: "custom:ngo_id", Value: params.ngoId.trim() }),
+  ];
+
+  return new Promise((resolve, reject) => {
+    pool.signUp(cleanEmail, params.password, attrs, [], (err, result) => {
+      if (err) {
+        reject(new Error(err.message || "Sign up failed."));
+        return;
+      }
+      resolve({
+        userConfirmed: Boolean(result?.userConfirmed),
+        destination: result?.codeDeliveryDetails?.Destination,
+      });
+    });
+  });
+}
+
+export function confirmCognitoSignUp(email: string, code: string): Promise<void> {
+  const pool = getUserPool();
+  const user = new CognitoUser({ Username: email.trim().toLowerCase(), Pool: pool });
+  return new Promise((resolve, reject) => {
+    user.confirmRegistration(code.trim(), true, (err) => {
+      if (err) {
+        reject(new Error(err.message || "Verification code confirmation failed."));
+        return;
+      }
+      resolve();
+    });
+  });
+}
+
+export function resendCognitoSignUpCode(email: string): Promise<void> {
+  const pool = getUserPool();
+  const user = new CognitoUser({ Username: email.trim().toLowerCase(), Pool: pool });
+  return new Promise((resolve, reject) => {
+    user.resendConfirmationCode((err) => {
+      if (err) {
+        reject(new Error(err.message || "Could not resend verification code."));
+        return;
+      }
+      resolve();
+    });
+  });
+}
+
+export function refreshCognitoSession(): Promise<AuthUser | null> {
+  if (!isCognitoConfigured()) {
+    return Promise.resolve(null);
+  }
+  const pool = getUserPool();
+  const currentUser = pool.getCurrentUser();
+  if (!currentUser) {
+    return Promise.resolve(null);
+  }
+  return new Promise((resolve, reject) => {
+    currentUser.getSession((err: Error | null, session: CognitoUserSession | null) => {
+      if (err || !session) {
+        reject(new Error(err?.message || "No active session."));
+        return;
+      }
+      const refreshToken = session.getRefreshToken();
+      currentUser.refreshSession(refreshToken, (refErr: Error | null, newSession: CognitoUserSession) => {
+        if (refErr || !newSession) {
+          resolve(sessionToAuthUser(session));
+          return;
+        }
+        resolve(sessionToAuthUser(newSession));
+      });
+    });
+  });
 }

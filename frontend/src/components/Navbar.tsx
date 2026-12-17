@@ -64,11 +64,37 @@ export function Navbar({ activePage, onNavigate }: NavbarProps) {
         <div className="flex items-center gap-3">
           <button
             type="button"
+            role="switch"
+            aria-checked={isDark}
+            aria-label={isDark ? "Switch to Light mode" : "Switch to Dark mode"}
             onClick={toggleTheme}
-            title={isDark ? "Switch to Day theme" : "Switch to Night theme"}
-            className="rounded-lg border border-slate-200 bg-slate-50 p-2 text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+            title={isDark ? "Switch to Light mode" : "Switch to Dark mode"}
+            className={`relative inline-flex h-8 w-14 shrink-0 cursor-pointer items-center rounded-full border p-1 transition-colors duration-200 focus:outline-none ${
+              isDark
+                ? "border-sky-500/40 bg-slate-900 shadow-inner"
+                : "border-slate-200 bg-slate-100 shadow-inner"
+            }`}
           >
-            {isDark ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4" />}
+            <span className="sr-only">Toggle light and dark theme</span>
+            <Sun
+              className={`ml-1 h-3.5 w-3.5 transition-opacity ${
+                isDark ? "text-slate-500 opacity-50" : "text-amber-500 opacity-0"
+              }`}
+            />
+            <Moon
+              className={`ml-auto mr-1 h-3.5 w-3.5 transition-opacity ${
+                isDark ? "text-sky-400 opacity-0" : "text-slate-400 opacity-70"
+              }`}
+            />
+            <span
+              className={`pointer-events-none absolute top-1 flex h-6 w-6 items-center justify-center rounded-full shadow-md transition-transform duration-200 ${
+                isDark
+                  ? "translate-x-6 bg-sky-500 text-white"
+                  : "translate-x-0 bg-amber-400 text-white"
+              }`}
+            >
+              {isDark ? <Moon className="h-3.5 w-3.5" /> : <Sun className="h-3.5 w-3.5" />}
+            </span>
           </button>
 
           {user && (

@@ -300,7 +300,33 @@ export const api = {
     });
   },
 
+  // Auth Self-Registration Profile Sync & Session Verification
+  completeSelfRegistrationProfile(
+    token: string,
+    body: { role: "volunteer" | "coordinator"; ngo_id: string; name?: string; phone_number?: string }
+  ) {
+    return requestJson<PlatformUser & { message?: string }>("/auth/complete-profile", {
+      method: "POST",
+      token,
+      body,
+    });
+  },
+  getMyAuthProfile(token: string) {
+    return requestJson<PlatformUser>("/auth/me", { token });
+  },
+
   // Admin
+  approveCoordinator(
+    token: string,
+    userId: string,
+    decision: "APPROVE" | "REJECT",
+    reason?: string
+  ) {
+    return requestJson<PlatformUser & { already_approved?: boolean }>(
+      `/admin/users/${encodeURIComponent(userId)}/approve`,
+      { method: "POST", token, body: { decision, ...(reason ? { reason } : {}) } }
+    );
+  },
   getAdminAnalytics(token: string) {
     return requestJson<PlatformAnalytics>("/admin/analytics", { token });
   },

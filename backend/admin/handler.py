@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from admin.service import (
+    approve_coordinator_registration,
     get_platform_analytics,
     list_audit_logs,
     list_ngos,
@@ -93,4 +94,17 @@ def audit_logs_handler(event: dict[str, Any], _context: Any = None) -> dict[str,
         return ok(list_audit_logs(date_str=qs.get("date"), limit=limit))
     except Exception as exc:  # noqa: BLE001
         log_event("WARNING", "admin_audit_logs_error", error=str(exc))
+        return error_response(exc, request_id=_gw_req_id(event))
+
+
+def approve_coordinator_handler(event: dict[str, Any], _context: Any = None) -> dict[str, Any]:
+    try:
+        actor = require_actor(event, allowed_roles={"admin"})
+        user_id = (event.get("pathParameters") or {}).get("id")
+        if not user_id:
+            raise ValidationError("Path parameter 'id' is required.")
+        body = parse_json_body(event)
+        return ok(approve_coordinator_registration(user_id, body, actor=actor))
+    except Exception as exc:  # noqa: BLE001
+        log_event("WARNING", "admin_approve_coordinator_error", error=str(exc))
         return error_response(exc, request_id=_gw_req_id(event))

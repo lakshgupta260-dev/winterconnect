@@ -256,6 +256,7 @@ export interface PlatformUser {
   role: UserRole;
   ngo_id?: string;
   active: boolean;
+  approval_status?: "PENDING_APPROVAL" | "APPROVED" | "REJECTED";
   availability?: string;
   whatsapp_verified?: boolean;
   cognito_provisioned?: boolean;

@@ -77,6 +77,26 @@ export function AdminDashboard({ user }: { user: AuthUser }) {
     }
   }
 
+  async function handleApproveCoordinator(targetUserId: string, decision: "APPROVE" | "REJECT") {
+    setErr(null);
+    setMsg(null);
+    try {
+      await api.approveCoordinator(user.idToken, targetUserId, decision);
+      setMsg(
+        decision === "APPROVE"
+          ? `Approved coordinator ${targetUserId} and granted Cognito coordinator access.`
+          : `Rejected coordinator request ${targetUserId}.`
+      );
+      await refresh();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Failed to process coordinator approval.");
+    }
+  }
+
+  const pendingCoordinators = users.filter(
+    (u) => u.role === "coordinator" && u.approval_status === "PENDING_APPROVAL"
+  );
+
   const cardCls = "rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900";
   const inputCls = "w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-sky-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white";
 
@@ -127,6 +147,45 @@ export function AdminDashboard({ user }: { user: AuthUser }) {
         </div>
       )}
 
+      {pendingCoordinators.length > 0 && (
+        <div className={`${cardCls} border-amber-300 dark:border-amber-700/60`}>
+          <div className="mb-3 flex items-center justify-between">
+            <div className="flex items-center gap-2 font-bold text-amber-800 dark:text-amber-300">
+              <Shield className="h-4 w-4" /> Pending NGO Coordinator Approvals ({pendingCoordinators.length})
+            </div>
+          </div>
+          <div className="space-y-2">
+            {pendingCoordinators.map((u) => (
+              <div
+                key={u.user_id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-50/70 px-3.5 py-2.5 text-xs dark:bg-amber-950/30 dark:text-slate-200"
+              >
+                <div>
+                  <strong>{u.name}</strong> ({u.email}) · NGO: <strong>{u.ngo_id}</strong> ·{" "}
+                  <span className="font-semibold text-amber-700 dark:text-amber-400">
+                    PENDING_APPROVAL
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => handleApproveCoordinator(u.user_id, "APPROVE")}
+                    className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
+                  >
+                    Approve Coordinator
+                  </button>
+                  <button
+                    onClick={() => handleApproveCoordinator(u.user_id, "REJECT")}
+                    className="rounded-lg border border-rose-300 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50 dark:border-rose-700 dark:text-rose-300"
+                  >
+                    Reject
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <div className={`${cardCls} space-y-4`}>
           <div className="flex items-center gap-2 font-bold text-slate-900 dark:text-white">
@@ -149,7 +208,12 @@ export function AdminDashboard({ user }: { user: AuthUser }) {
             {users.map((u) => (
               <div key={u.user_id} className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2 dark:bg-slate-800/70 dark:text-slate-200">
                 <span>
-                  <strong>{u.name}</strong> ({u.role}) · {u.ngo_id || "Platform"} · {u.active ? "Active" : "Disabled"}
+                  <strong>{u.name}</strong> ({u.role}) · {u.ngo_id || "Platform"} ·{" "}
+                  {u.approval_status && u.approval_status !== "APPROVED"
+                    ? u.approval_status
+                    : u.active
+                    ? "Active"
+                    : "Disabled"}
                   {u.cognito_provisioned ? " · Cognito" : ""}
                 </span>
                 <button

@@ -197,6 +197,126 @@ def update_user(user_id: str, payload: dict[str, Any], *, actor: Actor) -> dict[
     return updated
 
 
+def approve_coordinator_registration(
+    user_id: str,
+    payload: dict[str, Any],
+    *,
+    actor: Actor,
+    cognito_client: Any | None = None,
+) -> dict[str, Any]:
+    """Admin-only approval/rejection of a pending NGO Coordinator registration."""
+    normalized_payload = dict(payload or {})
+    if not normalized_payload.get("decision"):
+        normalized_payload["decision"] = "APPROVE"
+    decision = require_enum(normalized_payload, "decision", {"APPROVE", "REJECT"})
+    reason = optional_str(normalized_payload, "reason", max_len=500)
+
+    table = get_table(settings.users_table)
+    existing = table.get_item(Key={"PK": f"USER#{user_id}", "SK": "META"}).get("Item")
+    if not existing:
+        raise NotFoundError(f"User '{user_id}' not found.")
+
+    role = str(existing.get("role", "")).lower()
+    if role != "coordinator":
+        raise ValidationError("Only NGO coordinator registrations can be processed by this endpoint.")
+
+    ngo_id = str(existing.get("ngo_id") or "").strip().upper()
+    if not ngo_id:
+        raise ValidationError("Coordinator account does not have a valid ngo_id.")
+
+    current_status = str(existing.get("approval_status", "APPROVED")).upper()
+    now = utc_now_iso()
+
+    if decision == "APPROVE":
+        ngo_item = get_table(settings.ngos_table).get_item(Key={"PK": f"NGO#{ngo_id}", "SK": "META"}).get("Item")
+        if not ngo_item:
+            raise NotFoundError(f"NGO '{ngo_id}' must be registered before approving coordinator.")
+
+        # Idempotent replay if already approved
+        if current_status == "APPROVED" and bool(existing.get("active", False)) and bool(
+            existing.get("cognito_provisioned", False)
+        ):
+            sanitized = from_decimal(dict(existing))
+            sanitized.pop("whatsapp_otp_hash", None)
+            sanitized["already_approved"] = True
+            return sanitized
+
+        pool_id = os.environ.get("COGNITO_USER_POOL_ID", "").strip()
+        cognito_username = str(existing.get("cognito_username") or existing.get("email") or user_id)
+        cognito_synced = bool(existing.get("cognito_provisioned", False))
+        if pool_id:
+            client = cognito_client or boto3.client("cognito-idp", region_name=settings.aws_region)
+            client.admin_add_user_to_group(
+                UserPoolId=pool_id,
+                Username=cognito_username,
+                GroupName="coordinator",
+            )
+            cognito_synced = True
+
+        updated = from_decimal(
+            table.update_item(
+                Key={"PK": f"USER#{user_id}", "SK": "META"},
+                UpdateExpression=(
+                    "SET approval_status = :st, active = :act, cognito_provisioned = :cp, "
+                    "approved_by = :by, approved_at = :ts, updated_at = :ts"
+                ),
+                ExpressionAttributeValues=to_decimal(
+                    {
+                        ":st": "APPROVED",
+                        ":act": True,
+                        ":cp": cognito_synced,
+                        ":by": actor.user_id,
+                        ":ts": now,
+                    }
+                ),
+                ReturnValues="ALL_NEW",
+            )["Attributes"]
+        )
+        updated.pop("whatsapp_otp_hash", None)
+        _write_audit_log(
+            actor=actor,
+            action="COORDINATOR_APPROVED",
+            target_id=user_id,
+            details={"ngo_id": ngo_id, "reason": reason},
+        )
+        log_event("INFO", "admin_coordinator_approved", user_id=user_id, ngo_id=ngo_id, admin_id=actor.user_id)
+        return updated
+
+    # REJECT path (idempotent if already rejected)
+    if current_status == "REJECTED":
+        sanitized = from_decimal(dict(existing))
+        sanitized.pop("whatsapp_otp_hash", None)
+        return sanitized
+
+    updated = from_decimal(
+        table.update_item(
+            Key={"PK": f"USER#{user_id}", "SK": "META"},
+            UpdateExpression=(
+                "SET approval_status = :st, active = :act, rejected_by = :by, "
+                "rejected_at = :ts, rejection_reason = :rs, updated_at = :ts"
+            ),
+            ExpressionAttributeValues=to_decimal(
+                {
+                    ":st": "REJECTED",
+                    ":act": False,
+                    ":by": actor.user_id,
+                    ":ts": now,
+                    ":rs": reason,
+                }
+            ),
+            ReturnValues="ALL_NEW",
+        )["Attributes"]
+    )
+    updated.pop("whatsapp_otp_hash", None)
+    _write_audit_log(
+        actor=actor,
+        action="COORDINATOR_REJECTED",
+        target_id=user_id,
+        details={"ngo_id": ngo_id, "reason": reason},
+    )
+    return updated
+
+
 def list_ngos() -> dict[str, Any]:
     items = _scan_all(settings.ngos_table)
     return {"items": items, "count": len(items)}

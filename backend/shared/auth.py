@@ -86,16 +86,30 @@ def _build_actor_from_claims(claims: dict[str, Any]) -> Actor:
         role = str(user_item.get("role", "")).lower()
         if role not in VALID_ROLES:
             raise ForbiddenError("User has no valid operational role.")
+
+        approval_status = str(user_item.get("approval_status", "APPROVED")).upper()
+        if approval_status == "PENDING_APPROVAL":
+            raise ForbiddenError("Your coordinator registration is awaiting Admin approval.")
+        if approval_status == "REJECTED":
+            raise ForbiddenError("Your registration request was rejected by an administrator.")
+
+        if not bool(user_item.get("active", True)):
+            raise ForbiddenError("User account is deactivated.")
+
         # If Cognito groups are present, ensure DB role matches Cognito group
         if groups and role not in groups:
             raise ForbiddenError("Role mismatch between Cognito token and user directory.")
+        # Never grant coordinator/volunteer access if profile is flagged unprovisioned in Cognito
+        if user_item.get("self_registered") and not bool(user_item.get("cognito_provisioned", False)):
+            raise ForbiddenError("Account has not been assigned an authorized Cognito group.")
+
         return Actor(
             user_id=user_id,
             email=email or str(user_item.get("email", "")),
             role=role,
             ngo_id=user_item.get("ngo_id"),
             name=str(user_item.get("name", email or user_id)),
-            active=bool(user_item.get("active", True)),
+            active=True,
         )
 
     # Fallback when Cognito user exists before UsersTable sync (never grants admin without group)

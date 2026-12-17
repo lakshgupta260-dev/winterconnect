@@ -12,7 +12,8 @@ Parameters:
     Default: amazon.nova-lite-v1:0
   CorsAllowedOrigin:
     Type: String
-    Default: '*'
+    Default: 'http://localhost:5173'
+    Description: Allowed CORS origin for API Gateway, Lambda responses, and S3 uploads (override for deployed frontend domain)
 
 Globals:
   Function:
@@ -21,6 +22,8 @@ Globals:
     MemorySize: 256
     Architectures:
       - x86_64
+    Layers:
+      - !Ref WinterConnectDepsLayer
     Environment:
       Variables:
         ENV_NAME: !Ref EnvironmentName
@@ -41,6 +44,20 @@ Globals:
 
 Resources:
   # ---------------------------------------------------------------------------
+  # Shared Python Dependencies Layer (avoids bundling boto3 41 times)
+  # ---------------------------------------------------------------------------
+  WinterConnectDepsLayer:
+    Type: AWS::Serverless::LayerVersion
+    Properties:
+      LayerName: !Sub 'winterconnect-deps-${EnvironmentName}'
+      Description: Shared boto3 runtime dependency for WinterConnect Lambdas
+      ContentUri: ../backend_layer
+      CompatibleRuntimes:
+        - python3.11
+    Metadata:
+      BuildMethod: python3.11
+
+  # ---------------------------------------------------------------------------
   # Authentication — Amazon Cognito (No public Admin self-registration)
   # ---------------------------------------------------------------------------
   WinterConnectUserPool:
@@ -51,8 +68,10 @@ Resources:
         - email
       AutoVerifiedAttributes:
         - email
+      # Allows Volunteer/Coordinator Cognito SignUp with email OTP verification;
+      # Admin self-registration remains blocked in backend and group policies.
       AdminCreateUserConfig:
-        AllowAdminCreateUserOnly: true
+        AllowAdminCreateUserOnly: false
       Policies:
         PasswordPolicy:
           MinimumLength: 8
@@ -151,6 +170,19 @@ Resources:
         AllowMethods: "'GET,POST,PATCH,PUT,DELETE,OPTIONS'"
         AllowHeaders: "'Content-Type,Authorization,Idempotency-Key,X-Vapi-Secret'"
         AllowOrigin: !Sub "'${CorsAllowedOrigin}'"
+      GatewayResponses:
+        DEFAULT_4XX:
+          ResponseParameters:
+            Headers:
+              Access-Control-Allow-Origin: !Sub "'${CorsAllowedOrigin}'"
+              Access-Control-Allow-Headers: "'Content-Type,Authorization,Idempotency-Key,X-Vapi-Secret'"
+              Access-Control-Allow-Methods: "'GET,POST,PATCH,PUT,DELETE,OPTIONS'"
+        DEFAULT_5XX:
+          ResponseParameters:
+            Headers:
+              Access-Control-Allow-Origin: !Sub "'${CorsAllowedOrigin}'"
+              Access-Control-Allow-Headers: "'Content-Type,Authorization,Idempotency-Key,X-Vapi-Secret'"
+              Access-Control-Allow-Methods: "'GET,POST,PATCH,PUT,DELETE,OPTIONS'"
       MethodSettings:
         - ResourcePath: '/*'
           HttpMethod: '*'
@@ -532,8 +564,11 @@ Resources:
             - Effect: Allow
               Action:
                 - bedrock:InvokeModel
-                - bedrock:Converse
-              Resource: '*'
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/${BedrockModelId}'
+                - !Sub 'arn:${AWS::Partition}:bedrock:*::foundation-model/amazon.nova-lite-v1:0'
+                - !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${BedrockModelId}'
+                - !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/us.amazon.nova-lite-v1:0'
       Events:
         PublicCreateRequest:
           Type: Api
@@ -583,8 +618,11 @@ Resources:
             - Effect: Allow
               Action:
                 - bedrock:InvokeModel
-                - bedrock:Converse
-              Resource: '*'
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/${BedrockModelId}'
+                - !Sub 'arn:${AWS::Partition}:bedrock:*::foundation-model/amazon.nova-lite-v1:0'
+                - !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${BedrockModelId}'
+                - !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/us.amazon.nova-lite-v1:0'
       Events:
         AnalyseRequest:
           Type: Api
@@ -1472,6 +1510,78 @@ Resources:
             RestApiId: !Ref WinterConnectApi
             Path: /demand-changes
             Method: get
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  CompleteProfileFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend
+      Handler: auth.handler.complete_profile_handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref UsersTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref NGOsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SystemControlTable
+        - Statement:
+            - Effect: Allow
+              Action:
+                - cognito-idp:AdminAddUserToGroup
+              Resource: !GetAtt WinterConnectUserPool.Arn
+      Events:
+        CompleteProfile:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /auth/complete-profile
+            Method: post
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  GetAuthProfileFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend
+      Handler: auth.handler.get_me_handler
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref UsersTable
+      Events:
+        GetAuthProfile:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /auth/me
+            Method: get
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  ApproveCoordinatorFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend
+      Handler: admin.handler.approve_coordinator_handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref UsersTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref NGOsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SystemControlTable
+        - Statement:
+            - Effect: Allow
+              Action:
+                - cognito-idp:AdminAddUserToGroup
+              Resource: !GetAtt WinterConnectUserPool.Arn
+      Events:
+        ApproveCoordinator:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /admin/users/{id}/approve
+            Method: post
             Auth:
               Authorizer: CognitoAuthorizer
 
