@@ -9,6 +9,7 @@ from typing import Any
 import boto3
 
 from ai.analyzer import analyze_request
+from relief_requests.duplicates import detect_and_record_duplicates
 from relief_requests.constants import (
     ALLOWED_CATEGORIES,
     ALLOWED_IMAGE_CONTENT_TYPES,
@@ -180,6 +181,18 @@ def register_request(
         ai_analysis = {"status": "FAILED"}
         ai_status = "FAILED"
 
+    duplicate_count = 0
+    try:
+        flagged = detect_and_record_duplicates(item)
+        duplicate_count = len(flagged)
+    except Exception as exc:  # noqa: BLE001 — duplicate warning is non-blocking
+        log_event(
+            "WARNING",
+            "duplicate_detection_failed",
+            request_id=request_id,
+            error_type=type(exc).__name__,
+        )
+
     log_event(
         "INFO",
         "request_registered",
@@ -187,6 +200,7 @@ def register_request(
         source=source,
         category=category,
         ai_status=ai_status,
+        duplicate_count=duplicate_count,
     )
 
     return {
@@ -198,6 +212,8 @@ def register_request(
         "category": category,
         "required_qty": required_qty,
         "people_affected": people_affected,
+        "duplicate_warning": duplicate_count > 0,
+        "duplicate_count": duplicate_count,
         "ai_analysis": ai_analysis,
         "created_at": item["created_at"],
         "message": f"Request {request_id} registered. Save your tracking code to check progress.",

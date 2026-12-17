@@ -51,7 +51,7 @@ def test_public_registration_without_contact_info_and_sequential_ids(aws_mock, m
         {"Error": {"Code": "AccessDeniedException", "Message": "Model not enabled"}},
         "Converse",
     )
-    monkeypatch.setattr("ai.analyzer.boto3.client", lambda *a, **kw: fake_bedrock)
+    monkeypatch.setattr("ai.analyzer._get_bedrock_client", lambda: fake_bedrock)
 
     ev1 = {
         "body": json.dumps(
@@ -140,7 +140,7 @@ def test_request_preserved_even_if_ai_pipeline_raises_unexpectedly(aws_mock, mon
 def test_ngo_and_volunteer_assisted_registration_rbac(aws_mock, monkeypatch):
     fake_bedrock = MagicMock()
     fake_bedrock.converse.side_effect = ClientError({"Error": {"Code": "ThrottlingException"}}, "Converse")
-    monkeypatch.setattr("ai.analyzer.boto3.client", lambda *a, **kw: fake_bedrock)
+    monkeypatch.setattr("ai.analyzer._get_bedrock_client", lambda: fake_bedrock)
 
     _seed_user("coord-1", "coordinator", "NGO-A")
     _seed_user("vol-1", "volunteer", "NGO-A")
@@ -204,7 +204,7 @@ def test_presigned_upload_url_and_invalid_image_keys(aws_mock):
 def test_public_tracking_sanitization_and_verification(aws_mock, monkeypatch):
     fake_bedrock = MagicMock()
     fake_bedrock.converse.side_effect = ClientError({"Error": {"Code": "ThrottlingException"}}, "Converse")
-    monkeypatch.setattr("ai.analyzer.boto3.client", lambda *a, **kw: fake_bedrock)
+    monkeypatch.setattr("ai.analyzer._get_bedrock_client", lambda: fake_bedrock)
 
     created_resp = create_request_handler(
         {
@@ -269,7 +269,7 @@ def test_manual_reanalyse_requires_coordinator_and_ngo_access(aws_mock, monkeypa
             }
         }
     }
-    monkeypatch.setattr("ai.analyzer.boto3.client", lambda *a, **kw: fake_bedrock)
+    monkeypatch.setattr("ai.analyzer._get_bedrock_client", lambda: fake_bedrock)
 
     _seed_user("coord-a", "coordinator", "NGO-A")
     _seed_user("coord-b", "coordinator", "NGO-B")

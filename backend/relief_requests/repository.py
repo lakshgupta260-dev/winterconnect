@@ -111,10 +111,17 @@ def update_request_ai_analysis(request_id: str, ai_analysis: dict[str, Any]) -> 
     """Attach AI analysis output and advance RECEIVED -> UNDER_REVIEW when appropriate."""
     table = get_table(settings.requests_table)
     now = utc_now_iso()
+    existing = get_request_meta(request_id)
+    ngo_update = ""
+    extra_vals: dict[str, Any] = {}
+    if existing and existing.get("assigned_ngo_id"):
+        ngo_update = ", ngo_status_sk = :ngo_sk"
+        extra_vals[":ngo_sk"] = f"UNDER_REVIEW#{existing['created_at']}"
+
     try:
         resp = table.update_item(
             Key={"PK": f"REQ#{request_id}", "SK": "META"},
-            UpdateExpression="SET ai_analysis = :ai, #st = :under_review, updated_at = :ts",
+            UpdateExpression=f"SET ai_analysis = :ai, #st = :under_review, updated_at = :ts{ngo_update}",
             ConditionExpression="#st = :received",
             ExpressionAttributeNames={"#st": "status"},
             ExpressionAttributeValues=to_decimal(
@@ -123,6 +130,7 @@ def update_request_ai_analysis(request_id: str, ai_analysis: dict[str, Any]) -> 
                     ":under_review": "UNDER_REVIEW",
                     ":received": "RECEIVED",
                     ":ts": now,
+                    **extra_vals,
                 }
             ),
             ReturnValues="ALL_NEW",

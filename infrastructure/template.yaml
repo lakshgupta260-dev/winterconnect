@@ -595,6 +595,235 @@ Resources:
             Auth:
               Authorizer: CognitoAuthorizer
 
+  # ---------------------------------------------------------------------------
+  # Lambda Functions — Step 3: Duplicates, NGO Review & Integration Pipelines
+  # ---------------------------------------------------------------------------
+  ListRequestsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend
+      Handler: relief_requests.handler.list_requests_handler
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref RequestsTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref UsersTable
+      Events:
+        ListRequests:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /requests
+            Method: get
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  GetRequestFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend
+      Handler: relief_requests.handler.get_request_handler
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref RequestsTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref UsersTable
+      Events:
+        GetRequest:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /requests/{id}
+            Method: get
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  ReviewRequestStatusFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend
+      Handler: relief_requests.handler.review_request_status_handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref RequestsTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref UsersTable
+      Events:
+        ReviewRequestStatus:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /requests/{id}/status
+            Method: patch
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  GetDuplicatesFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend
+      Handler: relief_requests.handler.get_duplicate_candidates_handler
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref RequestsTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref UsersTable
+      Events:
+        GetDuplicates:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /requests/{id}/duplicate-candidates
+            Method: get
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  ReviewDuplicateFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend
+      Handler: relief_requests.handler.review_duplicate_candidate_handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref RequestsTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref UsersTable
+      Events:
+        ReviewDuplicate:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /requests/{id}/duplicate-candidates/{candidate_id}
+            Method: patch
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  MetaConnectStartFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend
+      Handler: integrations.handler.meta_connect_start_handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref UsersTable
+        - AWSSecretsManagerGetSecretValuePolicy:
+            SecretArn: !Ref IntegrationSecrets
+      Events:
+        MetaConnectStart:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /integrations/meta/connect/start
+            Method: post
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  MetaConnectVerifyFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend
+      Handler: integrations.handler.meta_connect_verify_handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref UsersTable
+      Events:
+        MetaConnectVerify:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /integrations/meta/connect/verify
+            Method: post
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  MetaWebhookFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend
+      Handler: integrations.handler.meta_webhook_handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SystemControlTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref UsersTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref DeliveriesTable
+        - AWSSecretsManagerGetSecretValuePolicy:
+            SecretArn: !Ref IntegrationSecrets
+      Events:
+        MetaWebhookVerify:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /integrations/meta/webhook
+            Method: get
+        MetaWebhookPost:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /integrations/meta/webhook
+            Method: post
+
+  VapiCallFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend
+      Handler: integrations.handler.vapi_call_handler
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref UsersTable
+        - AWSSecretsManagerGetSecretValuePolicy:
+            SecretArn: !Ref IntegrationSecrets
+      Events:
+        VapiOutboundCall:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /integrations/vapi/call
+            Method: post
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  AssistantReadonlyFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend
+      Handler: integrations.handler.assistant_readonly_handler
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref RequestsTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref InventoryTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref DeliveriesTable
+        - AWSSecretsManagerGetSecretValuePolicy:
+            SecretArn: !Ref IntegrationSecrets
+      Events:
+        AssistantSummary:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /assistant/summary
+            Method: get
+        AssistantRequest:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /assistant/requests/{id}
+            Method: get
+        AssistantInventory:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /assistant/inventory
+            Method: get
+        AssistantDeliveries:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /assistant/deliveries
+            Method: get
+
 Outputs:
   ApiBaseUrl:
     Description: API Gateway invoke URL

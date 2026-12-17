@@ -1,29 +1,31 @@
 # WinterConnect — Project Status
 
 > **Last Updated:** 2026-12-17
-> **Current Phase:** Phase 1, Step 2 Complete (on branch `feat/requests-ai`) — Request Intake, S3 Presigned Upload, Public Tracking & Bedrock AI Analysis
+> **Current Phase:** Phase 2, Step 3 Complete — Duplicate Detection, NGO Approval Workflow & Early Meta/Vapi Integration Pipelines
 
 ## 1. Completed
 - Inspected local development environment, directory structure, installed runtimes, and AWS CLI/credential status.
-- Initialized Git repository on `main` at `C:\Users\LAKSH GUPTA\.gemini\antigravity\scratch\winterconnect` and pushed initial commit (`829cc0b`) to `origin`.
+- Initialized Git repository on `main` at `C:\Users\LAKSH GUPTA\.gemini\antigravity\scratch\winterconnect` and pushed Step 1 & Step 2 to `origin`.
 - Installed Python test/AWS packages (`boto3 1.45.2`, `moto 5.2.7`).
 - Authored core planning documentation (`ARCHITECTURE.md`, `DATABASE_SCHEMA.md`, `API_SPECIFICATION.md`, `IMPLEMENTATION_PLAN.md`, `PROJECT_STATUS.md`, `SETUP.md`).
 - Defined AWS SAM infrastructure template (`infrastructure/template.yaml`) and `backend/shared/` core utilities (`tests/unit/test_shared.py` — 6/6 passing).
-- **Step 2 (`feat/requests-ai`):**
-  - Implemented `backend/ai/analyzer.py` (Bedrock `converse` integration + deterministic fallback; advisory only, never auto-approves/rejects).
-  - Implemented `backend/relief_requests/` (`POST /requests`, `POST /requests/assisted`, `POST /requests/upload-url`, `GET /requests/{id}/tracking`, `POST /requests/{id}/analyse`).
-  - Wired Request & AI Lambdas into `infrastructure/template.yaml`.
-  - Verified with `moto` + mocked Bedrock tests (`tests/unit/test_requests_and_ai.py` — 7/7 passing; 13/13 total passing).
+- **Step 2 (`feat/requests-ai` → merged to `main`):** Request intake (`WR-XXX`), S3 presigned URLs, sanitized public tracking, Bedrock `converse` analyzer + deterministic fallback (`tests/unit/test_requests_and_ai.py` — 7/7 passing).
+- **Step 3 (`feat/step3-approvals-integrations`):**
+  - Implemented `backend/relief_requests/duplicates.py` (geo + time + quantity + description similarity detection, non-blocking warning flags, `GET/PATCH` duplicate review endpoints; never auto-rejects).
+  - Implemented `backend/relief_requests/approval.py` (`GET /requests`, `GET /requests/{id}`, `PATCH /requests/{id}/status` for `APPROVE`, `REJECT`, `REQUEST_INFO`, `ADJUST_PRIORITY` with transactional `HIST#` audit records & NGO isolation).
+  - Built side-by-side integration pipelines in `backend/integrations/`:
+    - `meta_whatsapp.py`: OTP connect/verify (`POST /integrations/meta/connect/start|verify`), webhook challenge (`GET`), `X-Hub-Signature-256` verification, `SystemControl` event deduplication, verified-volunteer lookup, unregistered number blocking.
+    - `vapi.py`: Authenticated outbound call validation (`POST /integrations/vapi/call`) and strictly read-only `/assistant/*` endpoints (`GET` only, `X-Vapi-Secret` verified).
+  - Wired all Step 3 and integration Lambdas into `infrastructure/template.yaml`.
+  - Verified with `moto` tests (`17/17` total tests passing).
 
 ## 2. In Progress
-- Awaiting user confirmation to merge/push `feat/requests-ai` and begin **Step 3: Duplicate Detection & NGO Verification/Approval Workflow**.
+- Awaiting user confirmation to begin **Step 4: Inventory Management, Immutable Movement Ledger & Explainable Allocation Engine**.
 
 ## 3. Pending
-- **Step 2:** Request intake (`POST /requests`, `WR-XXX` IDs, S3 upload URLs, sanitized tracking, Bedrock + fallback).
-- **Step 3:** Duplicate detection & NGO Coordinator approval/rejection/reprioritization workflow.
-- **Step 4:** Inventory management, immutable movement ledger & explainable allocation engine.
-- **Step 5:** Volunteer assignment, delivery state machine, recipient confirmation & dynamic demand changes.
-- **Step 6:** Meta WhatsApp Cloud API & Vapi read-only AI voice integrations + Admin analytics.
+- **Step 4:** 6-bucket inventory management, movement ledger, explainable allocation recommendations, and atomic `TransactWriteItems` partial/full reservations.
+- **Step 5:** Volunteer assignment, delivery state machine + S3 proof, recipient confirmation, dynamic demand changes, returns/transfers, and wiring live delivery updates into WhatsApp & Vapi pipelines.
+- **Step 6:** Admin analytics & user management + full integration & concurrency verification.
 - **Step 7:** React + TypeScript + Vite + Tailwind frontend dashboards.
 - **Step 8:** Concurrency/reconciliation verification & live AWS SAM deployment.
 

@@ -133,6 +133,10 @@ def deterministic_fallback(
     }
 
 
+def _get_bedrock_client():
+    return boto3.client("bedrock-runtime", region_name=settings.aws_region)
+
+
 def analyze_request(
     *,
     description: str,
@@ -162,7 +166,7 @@ def analyze_request(
     )
 
     try:
-        client = bedrock_client or boto3.client("bedrock-runtime", region_name=settings.aws_region)
+        client = bedrock_client or _get_bedrock_client()
         response = client.converse(
             modelId=settings.bedrock_model_id,
             messages=[{"role": "user", "content": [{"text": prompt}]}],
