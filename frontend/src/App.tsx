@@ -4,6 +4,9 @@ import { Navbar, type AppPage } from "./components/Navbar";
 import { PublicRequestPage } from "./pages/PublicRequestPage";
 import { TrackRequestPage } from "./pages/TrackRequestPage";
 import { LoginPage } from "./pages/LoginPage";
+import { CoordinatorDashboard } from "./dashboards/CoordinatorDashboard";
+import { VolunteerDashboard } from "./dashboards/VolunteerDashboard";
+import { AdminDashboard } from "./dashboards/AdminDashboard";
 
 function AppShell() {
   const { user } = useAuth();
@@ -17,16 +20,12 @@ function AppShell() {
         {page === "track" && <TrackRequestPage />}
         {page === "login" && <LoginPage onSuccess={() => setPage("dashboard")} />}
         {page === "dashboard" && (
-          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-            <h1 className="text-xl font-bold text-slate-900">
-              {user ? `${user.role.toUpperCase()} Workspace` : "Sign In Required"}
-            </h1>
-            <p className="mt-2 text-sm text-slate-600">
-              {user
-                ? "Role dashboards (NGO Coordinator triage/allocation, Volunteer deliveries/WhatsApp/Vapi, and Admin analytics) will be connected in Step 7."
-                : "Please sign in with an authorized account."}
-            </p>
-          </div>
+          <>
+            {!user && <LoginPage onSuccess={() => setPage("dashboard")} />}
+            {user?.role === "coordinator" && <CoordinatorDashboard user={user} />}
+            {user?.role === "volunteer" && <VolunteerDashboard user={user} />}
+            {user?.role === "admin" && <AdminDashboard user={user} />}
+          </>
         )}
       </main>
     </div>

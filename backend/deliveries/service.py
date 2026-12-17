@@ -232,6 +232,50 @@ def list_my_deliveries(*, actor: Actor, status: str | None = None) -> dict[str, 
     return {"items": items, "count": len(items)}
 
 
+def list_ngo_deliveries(*, actor: Actor, status: str | None = None, ngo_id: str | None = None) -> dict[str, Any]:
+    """List deliveries scoped to the coordinator's NGO (or specified NGO for Admin)."""
+    target_ngo = actor.ngo_id if actor.role == "coordinator" else (ngo_id or actor.ngo_id)
+    if not target_ngo:
+        raise ValidationError("Parameter 'ngo_id' is required for admin delivery listing.")
+    assert_ngo_access(actor, target_ngo)
+
+    kce = Key("ngo_id").eq(target_ngo)
+    if status:
+        kce = kce & Key("status_created_sk").begins_with(f"{status.strip().upper()}#")
+    resp = get_table(settings.deliveries_table).query(
+        IndexName="GSI3_NgoDeliveries",
+        KeyConditionExpression=kce,
+    )
+    items = [_sanitize_delivery_for_volunteer(d) for d in from_decimal(resp.get("Items", []))]
+    return {"items": items, "count": len(items)}
+
+
+def list_ngo_volunteers(*, actor: Actor, ngo_id: str | None = None) -> dict[str, Any]:
+    """List active volunteers in an NGO for coordinator assignment."""
+    target_ngo = actor.ngo_id if actor.role == "coordinator" else (ngo_id or actor.ngo_id)
+    if not target_ngo:
+        raise ValidationError("Parameter 'ngo_id' is required for admin volunteer listing.")
+    assert_ngo_access(actor, target_ngo)
+
+    resp = get_table(settings.users_table).query(
+        IndexName="GSI2_NgoUsers",
+        KeyConditionExpression=Key("ngo_id").eq(target_ngo) & Key("role_user_sk").begins_with("VOLUNTEER#"),
+    )
+    items = []
+    for v in from_decimal(resp.get("Items", [])):
+        if v.get("active", True):
+            items.append(
+                {
+                    "user_id": v["user_id"],
+                    "name": v.get("name", v["user_id"]),
+                    "availability": v.get("availability", "AVAILABLE"),
+                    "active_deliveries_count": int(v.get("active_deliveries_count", 0)),
+                    "max_concurrent_deliveries": int(v.get("max_concurrent_deliveries", 3)),
+                }
+            )
+    return {"items": items, "count": len(items)}
+
+
 def get_delivery_detail(delivery_id: str, *, actor: Actor) -> dict[str, Any]:
     """Retrieve delivery details with strict ownership/NGO isolation."""
     deliv = get_delivery(delivery_id.strip().upper())

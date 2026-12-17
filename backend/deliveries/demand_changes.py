@@ -5,6 +5,8 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
+from boto3.dynamodb.conditions import Key
+
 from deliveries.service import get_allocation, get_delivery, transition_delivery_status
 from inventory.constants import avail_inv_sk, snapshot_buckets
 from inventory.ledger import build_movement_put_item
@@ -580,3 +582,21 @@ def transfer_delivery(
     execute_transaction(transact_items, conflict_message="Concurrent conflict during resource transfer.")
     log_event("INFO", "delivery_transferred", source_delivery_id=norm_id, target_request_id=target_request_id, quantity=transfer_qty)
     return snapshot
+
+
+def list_demand_changes(*, actor: Actor, status: str | None = None, ngo_id: str | None = None) -> dict[str, Any]:
+    """List demand-change reports scoped to an NGO."""
+    target_ngo = actor.ngo_id if actor.role == "coordinator" else (ngo_id or actor.ngo_id)
+    if not target_ngo:
+        raise ValidationError("Parameter 'ngo_id' is required for admin demand-change listing.")
+    assert_ngo_access(actor, target_ngo)
+
+    kce = Key("ngo_id").eq(target_ngo)
+    if status:
+        kce = kce & Key("status_created_sk").begins_with(f"{status.strip().upper()}#")
+    resp = get_table(settings.demand_changes_table).query(
+        IndexName="GSI1_NgoDemandChanges",
+        KeyConditionExpression=kce,
+    )
+    items = from_decimal(resp.get("Items", []))
+    return {"items": items, "count": len(items)}

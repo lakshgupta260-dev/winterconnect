@@ -1417,6 +1417,64 @@ Resources:
             Auth:
               Authorizer: CognitoAuthorizer
 
+  ListNgoDeliveriesFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend
+      Handler: deliveries.handler.list_ngo_deliveries_handler
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref DeliveriesTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref UsersTable
+      Events:
+        ListNgoDeliveries:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /deliveries
+            Method: get
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  ListNgoVolunteersFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend
+      Handler: deliveries.handler.list_ngo_volunteers_handler
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref UsersTable
+      Events:
+        ListNgoVolunteers:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /volunteers
+            Method: get
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  ListDemandChangesFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend
+      Handler: deliveries.handler.list_demand_changes_handler
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref DemandChangesTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref UsersTable
+      Events:
+        ListDemandChanges:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /demand-changes
+            Method: get
+            Auth:
+              Authorizer: CognitoAuthorizer
+
 Outputs:
   ApiBaseUrl:
     Description: API Gateway invoke URL

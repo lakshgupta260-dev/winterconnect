@@ -22,6 +22,18 @@ export interface AIAnalysis {
   analyzed_at?: string;
 }
 
+export interface DuplicateCandidate {
+  candidate_request_id: string;
+  similarity_score: number;
+  review_outcome: "PENDING_REVIEW" | "CONFIRMED_DUPLICATE" | "LEGITIMATE_SEPARATE";
+  candidate_summary?: {
+    location_text?: string;
+    required_qty?: number;
+    status?: string;
+    created_at?: string;
+  };
+}
+
 export interface ReliefRequest {
   request_id: string;
   source: RequestSource;
@@ -119,6 +131,20 @@ export interface InventoryItem {
   updated_at: string;
 }
 
+export interface InventoryMovement {
+  operation_id: string;
+  inventory_id: string;
+  movement_type: string;
+  quantity: number;
+  actor_id: string;
+  actor_role: string;
+  reason: string;
+  timestamp: string;
+  request_id?: string;
+  allocation_id?: string;
+  delivery_id?: string;
+}
+
 export interface AllocationRecommendation {
   rank: number;
   inventory_id: string;
@@ -143,6 +169,30 @@ export interface AllocationRecommendation {
   explanation: string;
 }
 
+export interface AllocationRecord {
+  allocation_id: string;
+  request_id: string;
+  inventory_id: string;
+  ngo_id: string;
+  warehouse_id: string;
+  warehouse_name?: string;
+  category: AssistanceCategory;
+  allocated_qty: number;
+  assigned_qty?: number;
+  delivered_qty: number;
+  status: string;
+  is_partial: boolean;
+  created_at: string;
+}
+
+export interface VolunteerSummary {
+  user_id: string;
+  name: string;
+  availability: string;
+  active_deliveries_count: number;
+  max_concurrent_deliveries: number;
+}
+
 export interface DeliveryRecord {
   delivery_id: string;
   allocation_id: string;
@@ -163,6 +213,49 @@ export interface DeliveryRecord {
   recipient_confirmation_status: "UNCONFIRMED" | "CONFIRMED" | "ALTERNATIVE_CONFIRMED";
   created_at: string;
   updated_at: string;
+}
+
+export interface DemandChangeRecord {
+  demand_change_id: string;
+  request_id: string;
+  delivery_id: string;
+  previous_required_qty: number;
+  new_required_qty: number;
+  excess_qty: number;
+  delivery_status_at_report: string;
+  reason: string;
+  status: string;
+  resolution_path?: string | null;
+  created_at: string;
+}
+
+export interface PlatformUser {
+  user_id: string;
+  email: string;
+  name: string;
+  role: UserRole;
+  ngo_id?: string;
+  active: boolean;
+  availability?: string;
+  whatsapp_verified?: boolean;
+  active_deliveries_count?: number;
+}
+
+export interface NgoRecord {
+  ngo_id: string;
+  name: string;
+  verified: boolean;
+  address?: string | null;
+}
+
+export interface AuditLogRecord {
+  audit_id: string;
+  action: string;
+  target_id: string;
+  actor_id: string;
+  actor_role: string;
+  timestamp: string;
+  details: Record<string, unknown>;
 }
 
 export interface PlatformAnalytics {

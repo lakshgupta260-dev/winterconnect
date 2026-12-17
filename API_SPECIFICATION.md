@@ -134,7 +134,9 @@ All mutating operational endpoints (`POST /allocations`, `POST /volunteers/assig
 | Method | Path | Auth / Role | Purpose |
 |---|---|---|---|
 | `POST` | `/volunteers/assign` | Coordinator, Admin | Create a Delivery from a reserved Allocation and assign a Volunteer |
+| `GET` | `/volunteers` | Coordinator, Admin | List active NGO volunteers for assignment |
 | `GET` | `/volunteers/me/deliveries` | Volunteer | List deliveries assigned to the authenticated volunteer |
+| `GET` | `/deliveries` | Coordinator, Admin | List deliveries scoped to NGO |
 | `GET` | `/deliveries/{id}` | Assigned Volunteer, Coordinator, Admin | Get delivery details (volunteer sees only minimal safe beneficiary info) |
 | `POST` | `/deliveries/{id}/proof-url` | Assigned Volunteer | Generate S3 presigned PUT URL for delivery proof image |
 | `PATCH` | `/deliveries/{id}/status` | Assigned Volunteer, Coordinator | Transition delivery (`PICKED_UP`, `OUT_FOR_DELIVERY`, `DELIVERED`, `DELIVERY_FAILED`, `DELIVERY_CANCELLED`) with strict state-machine & ownership checks |
@@ -147,6 +149,7 @@ All mutating operational endpoints (`POST /allocations`, `POST /volunteers/assig
 | Method | Path | Auth / Role | Purpose |
 |---|---|---|---|
 | `POST` | `/deliveries/{id}/demand-change` | Assigned Volunteer, Coordinator | Report updated shelter quantity need |
+| `GET` | `/demand-changes` | Coordinator, Admin | List demand-change reports scoped to NGO |
 | `POST` | `/demand-changes/{id}/approve` | Coordinator, Admin | Approve or reject demand change; adjusts undelivered allocations or initiates return/transfer |
 | `POST` | `/deliveries/{id}/return` | Assigned Volunteer, Coordinator | Initiate return (`RETURN_PENDING`) or Coordinator confirms physical receipt (`RETURNED` → restores `qty_available`) |
 | `POST` | `/deliveries/{id}/transfer` | Coordinator, Admin | Transfer excess picked-up/in-transit stock to another approved request without double-counting |
@@ -176,6 +179,8 @@ All mutating operational endpoints (`POST /allocations`, `POST /volunteers/assig
 | `GET` | `/admin/users` | Admin | List NGOs, coordinators, and volunteers |
 | `POST` | `/admin/users` | Admin | Provision NGO coordinator or volunteer/admin (no public admin sign-up) |
 | `PATCH` | `/admin/users/{id}` | Admin | Update role, NGO assignment, or active status |
+| `GET` | `/admin/ngos` | Admin | List registered NGOs |
+| `POST` | `/admin/ngos` | Admin | Register a new NGO |
 | `GET` | `/admin/analytics` | Admin | Database-driven impact, request, inventory, low-stock, and delivery metrics |
 | `GET` | `/admin/audit-logs` | Admin | Query platform audit events |
 

@@ -10,7 +10,13 @@ from unittest.mock import MagicMock
 from botocore.exceptions import ClientError
 
 from allocation.handler import create_allocation_handler, recommend_allocation_handler
-from deliveries.handler import assign_volunteer_handler, confirm_receipt_handler
+from deliveries.handler import (
+    assign_volunteer_handler,
+    confirm_receipt_handler,
+    list_demand_changes_handler,
+    list_ngo_deliveries_handler,
+    list_ngo_volunteers_handler,
+)
 from integrations.handler import (
     assistant_readonly_handler,
     meta_connect_start_handler,
@@ -167,3 +173,8 @@ def test_full_end_to_end_request_to_whatsapp_delivery_vapi_and_confirmation(aws_
     assert inv_final["qty_delivered"] == 15
     assert inv_final["qty_total"] == 25
     assert verify_reconciliation_invariant(inv_final)
+
+    # 11. Coordinator listing endpoints (deliveries, volunteers, demand-changes)
+    assert json.loads(list_ngo_deliveries_handler(_auth("coord-1", "coordinator"))["body"])["count"] == 1
+    assert json.loads(list_ngo_volunteers_handler(_auth("coord-1", "coordinator"))["body"])["count"] == 1
+    assert json.loads(list_demand_changes_handler(_auth("coord-1", "coordinator"))["body"])["count"] == 0

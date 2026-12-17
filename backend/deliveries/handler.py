@@ -8,6 +8,7 @@ from typing import Any
 from deliveries.demand_changes import (
     approve_demand_change,
     handle_return,
+    list_demand_changes,
     report_demand_change,
     transfer_delivery,
 )
@@ -17,6 +18,8 @@ from deliveries.service import (
     create_delivery_proof_url,
     get_delivery_detail,
     list_my_deliveries,
+    list_ngo_deliveries,
+    list_ngo_volunteers,
     transition_delivery_status,
 )
 from shared.auth import require_actor, resolve_optional_actor
@@ -157,4 +160,34 @@ def transfer_delivery_handler(event: dict[str, Any], _context: Any = None) -> di
         return ok(transfer_delivery(delivery_id, body, actor=actor, operation_id=op_id))
     except Exception as exc:  # noqa: BLE001
         log_event("WARNING", "transfer_delivery_error", error=str(exc))
+        return error_response(exc, request_id=_gw_req_id(event))
+
+
+def list_ngo_deliveries_handler(event: dict[str, Any], _context: Any = None) -> dict[str, Any]:
+    try:
+        actor = require_actor(event, allowed_roles={"coordinator", "admin"})
+        qs = event.get("queryStringParameters") or {}
+        return ok(list_ngo_deliveries(actor=actor, status=qs.get("status"), ngo_id=qs.get("ngo_id")))
+    except Exception as exc:  # noqa: BLE001
+        log_event("WARNING", "list_ngo_deliveries_error", error=str(exc))
+        return error_response(exc, request_id=_gw_req_id(event))
+
+
+def list_ngo_volunteers_handler(event: dict[str, Any], _context: Any = None) -> dict[str, Any]:
+    try:
+        actor = require_actor(event, allowed_roles={"coordinator", "admin"})
+        qs = event.get("queryStringParameters") or {}
+        return ok(list_ngo_volunteers(actor=actor, ngo_id=qs.get("ngo_id")))
+    except Exception as exc:  # noqa: BLE001
+        log_event("WARNING", "list_ngo_volunteers_error", error=str(exc))
+        return error_response(exc, request_id=_gw_req_id(event))
+
+
+def list_demand_changes_handler(event: dict[str, Any], _context: Any = None) -> dict[str, Any]:
+    try:
+        actor = require_actor(event, allowed_roles={"coordinator", "admin"})
+        qs = event.get("queryStringParameters") or {}
+        return ok(list_demand_changes(actor=actor, status=qs.get("status"), ngo_id=qs.get("ngo_id")))
+    except Exception as exc:  # noqa: BLE001
+        log_event("WARNING", "list_demand_changes_error", error=str(exc))
         return error_response(exc, request_id=_gw_req_id(event))
