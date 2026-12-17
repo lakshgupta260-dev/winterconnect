@@ -1,24 +1,22 @@
 # WinterConnect — Project Status
 
 > **Last Updated:** 2026-12-17
-> **Current Phase:** Phase 1, Step 1 Complete — Repo, SAM Infrastructure Template & Shared Backend Core
+> **Current Phase:** Phase 1, Step 2 Complete (on branch `feat/requests-ai`) — Request Intake, S3 Presigned Upload, Public Tracking & Bedrock AI Analysis
 
 ## 1. Completed
 - Inspected local development environment, directory structure, installed runtimes, and AWS CLI/credential status.
-- Initialized Git repository on `main` at `C:\Users\LAKSH GUPTA\.gemini\antigravity\scratch\winterconnect` with `.gitignore`, `README.md`, `pytest.ini`, and `backend/requirements.txt`.
+- Initialized Git repository on `main` at `C:\Users\LAKSH GUPTA\.gemini\antigravity\scratch\winterconnect` and pushed initial commit (`829cc0b`) to `origin`.
 - Installed Python test/AWS packages (`boto3 1.45.2`, `moto 5.2.7`).
-- Authored core planning documentation:
-  - `ARCHITECTURE.md`
-  - `DATABASE_SCHEMA.md`
-  - `API_SPECIFICATION.md`
-  - `IMPLEMENTATION_PLAN.md`
-  - `PROJECT_STATUS.md`
-  - `SETUP.md`
-- Defined AWS SAM infrastructure template (`infrastructure/template.yaml`) with Cognito User Pool/Groups, S3 UploadsBucket, Secrets Manager integration secret, API Gateway REST API, and all 9 DynamoDB tables/GSIs.
-- Implemented `backend/shared/` core utilities (`config`, `errors`, `responses`, `logging_utils`, `db`, `idempotency`, `auth`, `geo`, `validation`) and `moto`-backed unit tests (`tests/conftest.py`, `tests/unit/test_shared.py` — 6/6 passing).
+- Authored core planning documentation (`ARCHITECTURE.md`, `DATABASE_SCHEMA.md`, `API_SPECIFICATION.md`, `IMPLEMENTATION_PLAN.md`, `PROJECT_STATUS.md`, `SETUP.md`).
+- Defined AWS SAM infrastructure template (`infrastructure/template.yaml`) and `backend/shared/` core utilities (`tests/unit/test_shared.py` — 6/6 passing).
+- **Step 2 (`feat/requests-ai`):**
+  - Implemented `backend/ai/analyzer.py` (Bedrock `converse` integration + deterministic fallback; advisory only, never auto-approves/rejects).
+  - Implemented `backend/relief_requests/` (`POST /requests`, `POST /requests/assisted`, `POST /requests/upload-url`, `GET /requests/{id}/tracking`, `POST /requests/{id}/analyse`).
+  - Wired Request & AI Lambdas into `infrastructure/template.yaml`.
+  - Verified with `moto` + mocked Bedrock tests (`tests/unit/test_requests_and_ai.py` — 7/7 passing; 13/13 total passing).
 
 ## 2. In Progress
-- Awaiting user confirmation to begin **Step 2: Request Registration, S3 Presigned Uploads, Public Tracking & Bedrock AI Analysis (with Fallback)**.
+- Awaiting user confirmation to merge/push `feat/requests-ai` and begin **Step 3: Duplicate Detection & NGO Verification/Approval Workflow**.
 
 ## 3. Pending
 - **Step 2:** Request intake (`POST /requests`, `WR-XXX` IDs, S3 upload URLs, sanitized tracking, Bedrock + fallback).

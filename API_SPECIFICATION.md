@@ -37,7 +37,8 @@ All mutating operational endpoints (`POST /allocations`, `POST /volunteers/assig
 | Method | Path | Auth / Role | Purpose |
 |---|---|---|---|
 | `POST` | `/requests/upload-url` | Public / Auth | Generate short-lived S3 presigned PUT URL for optional request photo |
-| `POST` | `/requests` | Public / Auth | Register request (`WEBSITE`, `NGO_ASSISTED`, `VOLUNTEER_ASSISTED`); returns `request_id` (`WR-XXX`) + `tracking_code` |
+| `POST` | `/requests` | Public | Register public website request (`source=WEBSITE`); returns `request_id` (`WR-XXX`) + `tracking_code` |
+| `POST` | `/requests/assisted` | Coordinator, Volunteer, Admin | Register `NGO_ASSISTED` or `VOLUNTEER_ASSISTED` request on behalf of offline beneficiary (Cognito-authenticated) |
 | `GET` | `/requests/{id}/tracking` | Public (`?code=`) | Sanitized public tracking view (no internal NGO notes, inventory, or volunteer contacts) |
 | `GET` | `/requests` | Coordinator, Admin | List/filter requests (`status`, `category`, `priority`, `ngo_id`) |
 | `GET` | `/requests/{id}` | Coordinator, Admin, Creator Volunteer | Full operational request view including AI analysis and duplicate flags |

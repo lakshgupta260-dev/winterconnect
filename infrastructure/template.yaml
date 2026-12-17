@@ -496,6 +496,105 @@ Resources:
         AttributeName: ttl
         Enabled: true
 
+  # ---------------------------------------------------------------------------
+  # Lambda Functions — Step 2: Request Intake, S3 Upload URL, Tracking & AI
+  # ---------------------------------------------------------------------------
+  RequestUploadUrlFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend
+      Handler: relief_requests.handler.upload_url_handler
+      Policies:
+        - S3WritePolicy:
+            BucketName: !Ref UploadsBucket
+      Events:
+        UploadUrlApi:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /requests/upload-url
+            Method: post
+
+  CreateRequestFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend
+      Handler: relief_requests.handler.create_request_handler
+      Timeout: 25
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref RequestsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SystemControlTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref UsersTable
+        - Statement:
+            - Effect: Allow
+              Action:
+                - bedrock:InvokeModel
+                - bedrock:Converse
+              Resource: '*'
+      Events:
+        PublicCreateRequest:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /requests
+            Method: post
+        AssistedCreateRequest:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /requests/assisted
+            Method: post
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  GetTrackingFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend
+      Handler: relief_requests.handler.get_tracking_handler
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref RequestsTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref DeliveriesTable
+      Events:
+        PublicTracking:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /requests/{id}/tracking
+            Method: get
+
+  AnalyseRequestFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend
+      Handler: relief_requests.handler.analyse_request_handler
+      Timeout: 25
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref RequestsTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref UsersTable
+        - Statement:
+            - Effect: Allow
+              Action:
+                - bedrock:InvokeModel
+                - bedrock:Converse
+              Resource: '*'
+      Events:
+        AnalyseRequest:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /requests/{id}/analyse
+            Method: post
+            Auth:
+              Authorizer: CognitoAuthorizer
+
 Outputs:
   ApiBaseUrl:
     Description: API Gateway invoke URL
