@@ -60,14 +60,14 @@
 ### Task A — Make Frontend Interactive with Loading Indicators (All Dashboards & Forms)
 Users currently see a ~1–2s pause on AWS Lambda calls without button feedback. Add clear loading indicators across all interactive actions so users immediately see progress and cannot double-click:
 - **`frontend/src/dashboards/CoordinatorDashboard.tsx`:** Add a `busyKey` / loading spinner (`Loader2` with `animate-spin` from `lucide-react`) on action buttons (`Approve`, `Reject`, `Request Info`, `Priority`, `Re-run AI`, `Recommend Allocation`, `Approve & Reserve`, `Assign Volunteer`, `Add Stock SKU`, `Adjust Stock`, `Approve/Reject Demand Change`, `Confirm Physical Return`, `Transfer Stock`), plus lightweight/optimistic refresh where appropriate instead of blocking UI silently during `refreshAll()`.
-- **`frontend/src/dashboards/VolunteerDashboard.tsx`:** Add loading states on `Mark Picked Up`, `Start Delivery`, `Mark Delivered`, `Record Shelter Rep Confirmation`, `Report Demand Change`, `Initiate Return`, `Send OTP`, `Verify OTP`, and `Request AI Call`.
+- **`frontend/src/dashboards/VolunteerDashboard.tsx`:** Add loading states on `Mark Picked Up`, `Start Delivery`, `Mark Delivered`, `Record Shelter Rep Confirmation`, `Report Demand Change`, `Initiate Return`, `Connect WhatsApp`, and `Request AI Call`.
 - **`frontend/src/dashboards/AdminDashboard.tsx`:** Add loading states on `Approve Coordinator`, `Reject`, `Create User`, `Deactivate/Activate`, `Add NGO`, and `Refresh`.
 - **`frontend/src/pages/PublicRequestPage.tsx` & `TrackRequestPage.tsx`:** Ensure submit/track/confirm buttons consistently show animated spinner + disabled state during AWS requests.
 
 ### Task B — Make Vapi Code 100% Plug-and-Play with Automatic Hindi / English Switching & PartVision-Style Phone UI
 1. **Remove Manual Language Dropdown & Redesign Phone/Vapi Cards (`frontend/src/dashboards/VolunteerDashboard.tsx` & `frontend/src/services/api.ts`):**
    - **Remove** the `English / Hindi / Hinglish` `<select>` dropdown from **Vapi AI Phone Assistant (Read-Only)**.
-   - **Redesign the phone number entry section (`Connect Verified WhatsApp` + `Vapi AI Phone Assistant`)** to match the clean **PartVision UI style** used in `LoginPage.tsx` (uppercase micro-labels `text-xs font-bold uppercase tracking-wider`, clean country-code `+91` prefix badge + phone input, inline verified status badge, step-by-step OTP input group, and helper caption).
+   - **Redesign the phone number entry section (`Connect Verified WhatsApp` + `Vapi AI Phone Assistant`)** to match the clean **PartVision UI style** used in `LoginPage.tsx` (uppercase micro-labels `text-xs font-bold uppercase tracking-wider`, clean country-code `+91` prefix badge + phone input, pending/connected status badge, and helper caption — **no OTP box**).
    - Replace the Vapi dropdown + button row with an **"Auto Hindi ↔ English Voice"** badge/caption, verified phone summary, and a single **`Request AI Call`** button (sending `language: "auto"` with a loading spinner).
 2. **Backend Auto-Language & Vapi Payload (`backend/integrations/vapi.py`):**
    - Update `initiate_vapi_call` so `language` defaults to `"auto"` (accept `"auto"` instead of forcing `en`/`hi`/`hinglish`).
@@ -77,21 +77,37 @@ Users currently see a ~1–2s pause on AWS Lambda calls without button feedback.
    - Double-check `GET /assistant/summary`, `GET /assistant/requests/{id}`, `GET /assistant/inventory`, and `GET /assistant/deliveries` responses are concise and speech-friendly for Vapi voice tools, enforce `X-Vapi-Secret` cleanly, and support both direct query calls and standard Vapi tool payload formats if needed (remain strictly read-only — `405` on writes).
    - Add/update unit tests in `tests/unit/test_integrations_pipeline.py` covering `language="auto"` + multilingual `assistantOverrides` + mocked live Vapi HTTP call.
 
-### Task C — Finish & Harden Meta WhatsApp Cloud API Code (Plug-and-Play for Live Credentials)
-Review `backend/integrations/meta_whatsapp.py` and `backend/integrations/handler.py` end-to-end so Laksh only needs to enter `META_*` values into AWS Secrets Manager (`winterconnect/integrations/dev`) and paste the webhook URL into Meta:
-1. **Webhook Signature & Challenge Verification:**
-   - Ensure `GET /integrations/meta/webhook` returns raw `hub.challenge` cleanly with `Content-Type: text/plain` (HTTP `200`) as Meta expects (verify API Gateway proxy doesn't JSON-quote the challenge string!).
-   - Ensure `POST /integrations/meta/webhook` verifies `X-Hub-Signature-256` against the exact raw request body and `META_APP_SECRET`, handles Meta's status/delivery callback webhooks (`statuses` array without `messages`) gracefully without erroring, and deduplicates `message.id` cleanly.
-2. **OTP Delivery & Volunteer Menu Completeness:**
-   - Verify `start_whatsapp_connect` sends the real WhatsApp OTP template/text cleanly via Meta Graph API when `META_ACCESS_TOKEN` & `META_PHONE_NUMBER_ID` are set (keep `dev_otp` fallback ONLY when credentials are `REPLACE_ME`), and surfaces helpful error messages if Meta rejects an unapproved template or recipient number.
-   - Verify interactive menu replies (`TASKS`, `DETAILS <ID>`, `STATUS <ID> <NEXT_STATUS>`, invalid command help text) work cleanly end-to-end and return readable WhatsApp replies.
-3. **Unit Tests (`tests/unit/test_integrations_pipeline.py`):**
-   - Add tests for raw plain-text `hub.challenge` return, Meta status-only webhook payloads (`statuses` without `messages`), live-mode mocked `send_whatsapp_text` OTP path, and all volunteer commands.
+### Task C — PartVision-Style Interactive WhatsApp Integration (No OTP Flow)
+> **Before implementing:** Inspect `backend/integrations/meta_whatsapp.py`, `backend/integrations/handler.py`, `frontend/src/dashboards/VolunteerDashboard.tsx`, `frontend/src/services/api.ts`, `infrastructure/template.yaml`, and `tests/unit/test_integrations_pipeline.py`, and report/confirm the exact planned changes before editing. **Do not deploy to AWS** (`sam deploy` stays with Laksh) and **do not modify unrelated modules**.
+
+1. **Frontend (`frontend/src/dashboards/VolunteerDashboard.tsx` & `services/api.ts`):**
+   - Keep the WhatsApp phone-number input (in PartVision style).
+   - Replace **`Send OTP`** with **`Connect WhatsApp`**.
+   - **Remove the OTP input and OTP verification UI entirely.**
+   - On clicking **Connect WhatsApp**, call the authenticated backend endpoint with the entered phone number.
+   - Show **Pending Connection** status initially, and transition to **Connected** only after the volunteer completes the secure WhatsApp account-linking interaction (do **not** mark connected merely because the outbound WhatsApp message was accepted).
+
+2. **Backend (`backend/integrations/meta_whatsapp.py`, `backend/integrations/handler.py`, & `backend/auth/` if status lookup needed):**
+   - **Do not generate or send OTPs.**
+   - Use the **Meta WhatsApp Cloud API** to send an **interactive WhatsApp message** (welcome + reply/list buttons) to the entered number with these interactive options:
+     1. **View Assigned Tasks**
+     2. **Check Delivery Details**
+     3. **Call AI Assistant**
+   - Process incoming **interactive button/list replies** (plus `statuses` callbacks and text fallback) through the existing Meta webhook (`GET`/`POST /integrations/meta/webhook`). Ensure `GET` returns raw `text/plain` `hub.challenge`.
+   - Validate Meta **`X-Hub-Signature-256`** signatures against raw body and **deduplicate** incoming webhook events via `SystemControlTable`.
+   - **Secure Account Linking (Zero Frontend Trust):** Do not trust the phone number entered in the frontend as proof of ownership. Include a signed/unpredictable pending link token/state (stored server-side on the pending link / user record) in the interactive flow, and **only** associate and mark the WhatsApp number as **connected** on the authenticated volunteer account after the matching incoming WhatsApp sender completes the secure account-linking reply/interaction in the webhook.
+   - **Enforce volunteer authorization** when retrieving assigned tasks and delivery details (only the linked verified volunteer's own deliveries; reject unregistered numbers).
+   - **Keep Vapi strictly read-only:** Selecting **Call AI Assistant** from WhatsApp initiates the existing authorized Vapi outbound call workflow (`initiate_vapi_call` with consent/linked verification) and **never** lets WhatsApp mutate delivery/inventory records.
+   - **Handle Meta API failures accurately:** Return clear errors when Meta rejects/fails delivery and **never** mark connected solely because an outbound request was sent/accepted.
+
+3. **Tests (`tests/unit/test_integrations_pipeline.py`):**
+   - Preserve existing architecture and update/add comprehensive tests covering: initiating interactive WhatsApp connect (no OTP), pending vs connected state before and after webhook confirmation, interactive replies (`View Assigned Tasks`, `Check Delivery Details`, `Call AI Assistant`), `X-Hub-Signature-256` rejection, duplicate event dedupe, unregistered/unauthorized number rejection, and Meta API failure handling (while keeping `Vapi` read-only).
 
 ### Task D — Hand Off Ready-to-Deploy Code
 After completing Tasks A–C:
-1. Run `python -m pytest` (must pass 100%) and `cd frontend && npm run build`.
-2. Push your branch/commits to GitHub (`origin/main`) and let Laksh know — Laksh will run `sam deploy`, plug his Meta & Vapi secrets into AWS Secrets Manager (`winterconnect/integrations/dev`), and test live WhatsApp + outbound AI voice calls!
+1. **Do NOT deploy to AWS** from your machine.
+2. Run `python -m pytest` (must pass 100%) and `cd frontend && npm run build`.
+3. Push your commits to GitHub (`origin/main`) and let Laksh know — Laksh will run `sam deploy`, plug his Meta & Vapi secrets into AWS Secrets Manager (`winterconnect/integrations/dev`), and test live WhatsApp + outbound AI voice calls!
 
 ---
 
