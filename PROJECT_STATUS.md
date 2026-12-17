@@ -64,10 +64,11 @@ Users currently see a ~1–2s pause on AWS Lambda calls without button feedback.
 - **`frontend/src/dashboards/AdminDashboard.tsx`:** Add loading states on `Approve Coordinator`, `Reject`, `Create User`, `Deactivate/Activate`, `Add NGO`, and `Refresh`.
 - **`frontend/src/pages/PublicRequestPage.tsx` & `TrackRequestPage.tsx`:** Ensure submit/track/confirm buttons consistently show animated spinner + disabled state during AWS requests.
 
-### Task B — Make Vapi Code 100% Plug-and-Play with Automatic Hindi / English Switching
-1. **Remove Manual Language Selector (`frontend/src/dashboards/VolunteerDashboard.tsx` & `frontend/src/services/api.ts`):**
-   - **Remove** the `Hindi / English / Hinglish` `<select>` dropdown from the Vapi AI Phone Assistant card.
-   - Replace with a single **`Request AI Call`** button (sending `language: "auto"` or omitting manual selection).
+### Task B — Make Vapi Code 100% Plug-and-Play with Automatic Hindi / English Switching & PartVision-Style Phone UI
+1. **Remove Manual Language Dropdown & Redesign Phone/Vapi Cards (`frontend/src/dashboards/VolunteerDashboard.tsx` & `frontend/src/services/api.ts`):**
+   - **Remove** the `English / Hindi / Hinglish` `<select>` dropdown from **Vapi AI Phone Assistant (Read-Only)**.
+   - **Redesign the phone number entry section (`Connect Verified WhatsApp` + `Vapi AI Phone Assistant`)** to match the clean **PartVision UI style** used in `LoginPage.tsx` (uppercase micro-labels `text-xs font-bold uppercase tracking-wider`, clean country-code `+91` prefix badge + phone input, inline verified status badge, step-by-step OTP input group, and helper caption).
+   - Replace the Vapi dropdown + button row with an **"Auto Hindi ↔ English Voice"** badge/caption, verified phone summary, and a single **`Request AI Call`** button (sending `language: "auto"` with a loading spinner).
 2. **Backend Auto-Language & Vapi Payload (`backend/integrations/vapi.py`):**
    - Update `initiate_vapi_call` so `language` defaults to `"auto"` (accept `"auto"` instead of forcing `en`/`hi`/`hinglish`).
    - Pass multilingual auto-detection settings in `assistantOverrides` (e.g., `transcriber: {"provider": "deepgram", "model": "nova-2", "language": "multi"}` and clear prompt/variable instructions so Vapi automatically detects and switches seamlessly between **Hindi, Hinglish, and English** mid-call based on what the volunteer speaks).
