@@ -93,15 +93,16 @@ winterconnect/
 ├── frontend/                 # React + TypeScript + Vite + Tailwind
 ├── backend/                  # Python 3.11 Lambda handlers & domain services
 │   ├── shared/
-│   ├── requests/
+│   ├── relief_requests/
 │   ├── ai/
 │   ├── inventory/
 │   ├── allocation/
 │   ├── deliveries/
 │   ├── integrations/
 │   └── admin/
-├── infrastructure/           # AWS SAM template.yaml & samconfig.toml
-├── tests/                    # pytest unit, concurrency, reconciliation & integration tests
+├── local_dev/                # Local-only API Gateway + moto AWS runner & seed data
+├── infrastructure/           # AWS SAM template.yaml
+├── tests/                    # pytest unit, concurrency, reconciliation & E2E tests
 ├── ARCHITECTURE.md
 ├── DATABASE_SCHEMA.md
 ├── API_SPECIFICATION.md
@@ -110,18 +111,24 @@ winterconnect/
 └── SETUP.md
 ```
 
-### Planned Deployment Flow (Once SAM & Code Are Created)
+### Running Locally Without AWS Deployment (Hackathon Demo Mode)
+Open two terminals in `winterconnect/`:
+
 ```powershell
-# Backend tests (using moto mocks locally)
-python -m pytest tests/
+# Terminal 1 — Start local Python API Gateway + Lambda + moto DynamoDB/S3 server
+python local_dev/server.py
+```
 
-# SAM build & deploy
-cd infrastructure
-sam build
-sam deploy --guided
-
-# Frontend local run
-cd ../frontend
+```powershell
+# Terminal 2 — Start React + Vite frontend (uses frontend/.env.local)
+cd frontend
 npm install
 npm run dev
+```
+
+Open the URL printed by Vite (typically `http://localhost:5173`). Sign in via the **Local Demo Mode** buttons on **Staff / Volunteer Sign In** (`coord@winteraid.org`, `aman@winteraid.org`, `admin@winterconnect.local`).
+
+### Running the Automated Test Suite
+```powershell
+python -m pytest
 ```

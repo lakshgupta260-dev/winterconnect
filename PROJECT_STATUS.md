@@ -1,25 +1,28 @@
 # WinterConnect — Project Status
 
 > **Last Updated:** 2026-12-17
-> **Current Phase:** Phase 3, Step 7 Complete — Full Role Dashboards (Coordinator, Volunteer, Admin) & End-to-End Backend Verified Locally
+> **Current Phase:** Complete for Local Hackathon Demo — Full Backend, Frontend & Local API Gateway/moto Runner Verified
 
 ## 1. Completed
 - Inspected local development environment, directory structure, installed runtimes, and AWS CLI/credential status.
-- Initialized Git repository on `main` at `C:\Users\LAKSH GUPTA\.gemini\antigravity\scratch\winterconnect` and pushed Steps 1–6 to `origin`.
+- Initialized Git repository on `main` at `C:\Users\LAKSH GUPTA\.gemini\antigravity\scratch\winterconnect` and pushed Steps 1–7 to `origin`.
 - **Step 2 (`feat/requests-ai` → `main`):** Request intake (`WR-XXX`), S3 presigned URLs, sanitized public tracking, Bedrock `converse` analyzer + deterministic fallback.
 - **Step 3 (`feat/step3-approvals-integrations` → `main`):** Duplicate detection, NGO verification/approval + audit history, and early Meta WhatsApp & Vapi read-only pipelines.
 - **Step 4 (`feat/step4-inventory-allocation` → `main`):** 6-bucket inventory, immutable movement ledger, explainable allocation engine, and concurrency-safe reservations.
 - **Step 5 (`feat/step5-deliveries-demand-changes` → `main`):** Volunteer assignment, guarded delivery state machine, S3 proof, recipient confirmation, demand changes, physical-receipt-gated returns, zero-double-count transfers, and E2E WhatsApp/Vapi integration.
 - **Step 6 (`feat/step6-admin-and-frontend-base` → `main`):** Admin RBAC/analytics/audit APIs and React+Vite+Tailwind public request/tracking/auth base.
-- **Step 7 (`feat/step7-staff-dashboards`):**
-  - Added NGO coordinator listing endpoints (`GET /deliveries`, `GET /volunteers`, `GET /demand-changes`) and verified in `tests/integration/test_end_to_end_lifecycle.py` (`26/26` backend tests passing).
-  - Implemented `CoordinatorDashboard.tsx`, `VolunteerDashboard.tsx`, and `AdminDashboard.tsx` wired to all backend endpoints (`tsc && vite build` clean in `2.77s`).
+- **Step 7 (`feat/step7-staff-dashboards` → `main`):** NGO listing APIs and full Coordinator, Volunteer, and Admin dashboards.
+- **Step 8 (`feat/step8-local-runner`):**
+  - Built `local_dev/server.py` and `local_dev/seed.py` (local API Gateway + `moto` DynamoDB/S3 + local S3 upload proxy + seeded NGOs, users, warehouses, and duplicate-demo requests).
+  - Enabled gated `VITE_LOCAL_DEV=true` demo sign-in in `frontend/` (`frontend/.env.local` configured, gitignored).
+  - Fixed `NotImplementedError` fallback in `backend/ai/analyzer.py` for `moto` Bedrock calls.
+  - Verified `tsc && vite build` (`2.78s`) and full `python -m pytest` suite (`27/27` passing, including live HTTP smoke test in `tests/integration/test_local_dev_server.py`).
 
 ## 2. In Progress
-- **Step 8 (Deployment & Live Verification):** Ready for AWS CLI/SAM installation, credential configuration, `sam build && sam deploy`, and live Bedrock/Cognito/S3/Meta/Vapi testing.
+- None — ready for local WinterHacks demonstration (`python local_dev/server.py` + `npm run dev`).
 
-## 3. Pending
-- **Step 8:** Install & configure `aws` + `sam` CLI, deploy SAM stack to AWS, seed initial Admin user in Cognito, and verify live endpoints + external webhooks.
+## 3. Pending (Optional / Skipped by Choice)
+- Live AWS SAM deployment, live Bedrock model calls, and live Meta/Vapi webhook endpoints (skipped per hackathon local-only scope; all local integrations run against `moto` and deterministic/mocked adapters).
 
 ## 4. Environment Readiness & Blockers
 

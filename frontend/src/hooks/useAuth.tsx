@@ -2,7 +2,9 @@ import React, { createContext, useContext, useEffect, useState } from "react";
 import {
   AuthUser,
   isCognitoConfigured,
+  isLocalDevMode,
   restoreCognitoSession,
+  signInLocalDev,
   signInWithCognito,
   signOutCognito,
 } from "../services/auth";
@@ -11,7 +13,9 @@ interface AuthContextValue {
   user: AuthUser | null;
   loading: boolean;
   cognitoConfigured: boolean;
+  localDevMode: boolean;
   login: (email: string, password: string) => Promise<AuthUser>;
+  loginLocalDemo: (email: string) => Promise<AuthUser>;
   logout: () => void;
 }
 
@@ -33,6 +37,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return loggedIn;
   }
 
+  async function loginLocalDemo(email: string): Promise<AuthUser> {
+    const loggedIn = await signInLocalDev(email);
+    setUser(loggedIn);
+    return loggedIn;
+  }
+
   function logout(): void {
     signOutCognito();
     setUser(null);
@@ -44,7 +54,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         user,
         loading,
         cognitoConfigured: isCognitoConfigured(),
+        localDevMode: isLocalDevMode(),
         login,
+        loginLocalDemo,
         logout,
       }}
     >

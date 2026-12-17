@@ -181,7 +181,15 @@ def analyze_request(
             **parsed,
             "analyzed_at": utc_now_iso(),
         }
-    except (ClientError, BotoCoreError, ValueError, json.JSONDecodeError, KeyError, TypeError) as exc:
+    except (
+        ClientError,
+        BotoCoreError,
+        NotImplementedError,
+        ValueError,
+        json.JSONDecodeError,
+        KeyError,
+        TypeError,
+    ) as exc:
         log_event(
             "WARNING",
             "bedrock_fallback_triggered",

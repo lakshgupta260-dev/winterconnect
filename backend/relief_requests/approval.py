@@ -53,7 +53,7 @@ def list_requests_for_staff(
         )
         items = from_decimal(resp.get("Items", []))
     elif actor.role == "coordinator" and actor.ngo_id:
-        # Combine NGO-assigned requests + unassigned UNDER_REVIEW queue
+        # Combine NGO-assigned requests + unassigned UNDER_REVIEW / RECEIVED queue
         ngo_resp = table.query(
             IndexName="GSI3_NgoStatus",
             KeyConditionExpression=Key("assigned_ngo_id").eq(actor.ngo_id),
@@ -64,8 +64,17 @@ def list_requests_for_staff(
             KeyConditionExpression=Key("status").eq("UNDER_REVIEW"),
             Limit=capped_limit,
         )
+        received_resp = table.query(
+            IndexName="GSI1_StatusPriority",
+            KeyConditionExpression=Key("status").eq("RECEIVED"),
+            Limit=capped_limit,
+        )
         seen: dict[str, dict[str, Any]] = {}
-        for item in from_decimal(ngo_resp.get("Items", [])) + from_decimal(pending_resp.get("Items", [])):
+        for item in (
+            from_decimal(ngo_resp.get("Items", []))
+            + from_decimal(pending_resp.get("Items", []))
+            + from_decimal(received_resp.get("Items", []))
+        ):
             seen[item["request_id"]] = item
         items = list(seen.values())
     else:

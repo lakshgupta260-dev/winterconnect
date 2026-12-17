@@ -3,7 +3,7 @@ import { Lock, AlertCircle } from "lucide-react";
 import { useAuth } from "../hooks/useAuth";
 
 export function LoginPage({ onSuccess }: { onSuccess: () => void }) {
-  const { login, cognitoConfigured } = useAuth();
+  const { login, loginLocalDemo, cognitoConfigured, localDevMode } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -33,7 +33,42 @@ export function LoginPage({ onSuccess }: { onSuccess: () => void }) {
         Sign in with your Amazon Cognito account provisioned by an NGO or platform administrator. Public admin sign-up is disabled.
       </p>
 
-      {!cognitoConfigured && (
+      {localDevMode && (
+        <div className="mt-4 rounded-xl border border-sky-200 bg-sky-50 p-4 space-y-2">
+          <div className="text-xs font-bold uppercase text-sky-900">Local Demo Mode (moto AWS Emulation)</div>
+          <p className="text-xs text-sky-800">Quick sign-in using seeded local accounts:</p>
+          <div className="grid grid-cols-1 gap-2">
+            {[
+              ["NGO Coordinator (WinterAid)", "coord@winteraid.org"],
+              ["Volunteer (Aman Verma)", "aman@winteraid.org"],
+              ["Platform Admin", "admin@winterconnect.local"],
+            ].map(([label, demoEmail]) => (
+              <button
+                key={demoEmail}
+                type="button"
+                disabled={loading}
+                onClick={async () => {
+                  setError(null);
+                  setLoading(true);
+                  try {
+                    await loginLocalDemo(demoEmail);
+                    onSuccess();
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : "Local login failed.");
+                  } finally {
+                    setLoading(false);
+                  }
+                }}
+                className="rounded-lg bg-sky-700 px-3 py-2 text-left text-xs font-semibold text-white hover:bg-sky-800"
+              >
+                {label} — <span className="font-normal opacity-90">{demoEmail}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {!cognitoConfigured && !localDevMode && (
         <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
           Cognito environment variables (<code>VITE_COGNITO_USER_POOL_ID</code>, <code>VITE_COGNITO_CLIENT_ID</code>) are not set yet in <code>frontend/.env.local</code>.
         </div>

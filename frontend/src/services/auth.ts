@@ -16,6 +16,12 @@ export interface AuthUser {
 
 const POOL_ID = import.meta.env.VITE_COGNITO_USER_POOL_ID || "";
 const CLIENT_ID = import.meta.env.VITE_COGNITO_CLIENT_ID || "";
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/+$/, "");
+const LOCAL_DEV = import.meta.env.VITE_LOCAL_DEV === "true";
+
+export function isLocalDevMode(): boolean {
+  return LOCAL_DEV && !isCognitoConfigured();
+}
 
 export function isCognitoConfigured(): boolean {
   return Boolean(POOL_ID && CLIENT_ID);
@@ -55,6 +61,22 @@ function sessionToAuthUser(session: CognitoUserSession): AuthUser {
     ngoId: payload["custom:ngo_id"] ? String(payload["custom:ngo_id"]) : undefined,
     idToken,
   };
+}
+
+export async function signInLocalDev(email: string): Promise<AuthUser> {
+  if (!isLocalDevMode() || !API_BASE) {
+    throw new Error("Local dev auth is disabled.");
+  }
+  const res = await fetch(`${API_BASE}/local-auth/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email }),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data?.error?.message || "Local demo login failed.");
+  }
+  return data as AuthUser;
 }
 
 export function signInWithCognito(email: string, password: string): Promise<AuthUser> {
