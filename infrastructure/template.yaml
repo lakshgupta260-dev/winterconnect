@@ -824,6 +824,175 @@ Resources:
             Path: /assistant/deliveries
             Method: get
 
+  # ---------------------------------------------------------------------------
+  # Lambda Functions — Step 4: Inventory, Movement Ledger & Allocation Engine
+  # ---------------------------------------------------------------------------
+  ListInventoryFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend
+      Handler: inventory.handler.list_inventory_handler
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref InventoryTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref UsersTable
+      Events:
+        ListInventory:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /inventory
+            Method: get
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  CreateInventoryFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend
+      Handler: inventory.handler.create_inventory_handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref InventoryTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref InventoryMovementsTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref UsersTable
+      Events:
+        CreateInventory:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /inventory
+            Method: post
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  AdjustInventoryFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend
+      Handler: inventory.handler.adjust_inventory_handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref InventoryTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref InventoryMovementsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SystemControlTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref UsersTable
+      Events:
+        PatchInventory:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /inventory/{id}
+            Method: patch
+            Auth:
+              Authorizer: CognitoAuthorizer
+        PostMovement:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /inventory/{id}/movements
+            Method: post
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  ListMovementsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend
+      Handler: inventory.handler.list_movements_handler
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref InventoryTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref InventoryMovementsTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref UsersTable
+      Events:
+        ListMovements:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /inventory/{id}/movements
+            Method: get
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  RecommendAllocationFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend
+      Handler: allocation.handler.recommend_allocation_handler
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref RequestsTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref InventoryTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref UsersTable
+      Events:
+        RecommendAllocation:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /allocations/recommend
+            Method: post
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  CreateAllocationFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend
+      Handler: allocation.handler.create_allocation_handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref RequestsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref InventoryTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref AllocationsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref InventoryMovementsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SystemControlTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref UsersTable
+      Events:
+        CreateAllocation:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /allocations
+            Method: post
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  ListAllocationsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend
+      Handler: allocation.handler.list_allocations_handler
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref AllocationsTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref UsersTable
+      Events:
+        ListAllocations:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /allocations
+            Method: get
+            Auth:
+              Authorizer: CognitoAuthorizer
+
 Outputs:
   ApiBaseUrl:
     Description: API Gateway invoke URL
