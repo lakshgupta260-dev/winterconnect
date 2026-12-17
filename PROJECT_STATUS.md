@@ -1,45 +1,114 @@
-# WinterConnect — Project Status
+# WinterConnect — Project Status & Developer Handoff
 
 > **Last Updated:** 2026-12-17
-> **Current Phase:** Complete for Local Hackathon Demo — Full Backend, Frontend & Local API Gateway/moto Runner Verified
+> **Repository:** `https://github.com/lakshgupta260-dev/winterconnect.git` (`main` branch)
+> **Current Phase:** Core Application & UI Complete (Verified Locally via `moto`); Ready for Real AWS Services Connection & Live Integration Testing
+
+---
 
 ## 1. Completed
-- Inspected local development environment, directory structure, installed runtimes, and AWS CLI/credential status.
-- Initialized Git repository on `main` at `C:\Users\LAKSH GUPTA\.gemini\antigravity\scratch\winterconnect` and pushed Steps 1–7 to `origin`.
-- **Step 2 (`feat/requests-ai` → `main`):** Request intake (`WR-XXX`), S3 presigned URLs, sanitized public tracking, Bedrock `converse` analyzer + deterministic fallback.
-- **Step 3 (`feat/step3-approvals-integrations` → `main`):** Duplicate detection, NGO verification/approval + audit history, and early Meta WhatsApp & Vapi read-only pipelines.
-- **Step 4 (`feat/step4-inventory-allocation` → `main`):** 6-bucket inventory, immutable movement ledger, explainable allocation engine, and concurrency-safe reservations.
-- **Step 5 (`feat/step5-deliveries-demand-changes` → `main`):** Volunteer assignment, guarded delivery state machine, S3 proof, recipient confirmation, demand changes, physical-receipt-gated returns, zero-double-count transfers, and E2E WhatsApp/Vapi integration.
-- **Step 6 (`feat/step6-admin-and-frontend-base` → `main`):** Admin RBAC/analytics/audit APIs and React+Vite+Tailwind public request/tracking/auth base.
-- **Step 7 (`feat/step7-staff-dashboards` → `main`):** NGO listing APIs and full Coordinator, Volunteer, and Admin dashboards.
-- **Step 8 (`feat/step8-local-runner`):**
-  - Built `local_dev/server.py` and `local_dev/seed.py` (local API Gateway + `moto` DynamoDB/S3 + local S3 upload proxy + seeded NGOs, users, warehouses, and duplicate-demo requests).
-  - Enabled gated `VITE_LOCAL_DEV=true` demo sign-in in `frontend/` (`frontend/.env.local` configured, gitignored).
-  - Fixed `NotImplementedError` fallback in `backend/ai/analyzer.py` for `moto` Bedrock calls.
-  - Verified `tsc && vite build` (`2.78s`) and full `python -m pytest` suite (`27/27` passing, including live HTTP smoke test in `tests/integration/test_local_dev_server.py`).
 
-## 2. In Progress
-- None — ready for local WinterHacks demonstration (`python local_dev/server.py` + `npm run dev`).
+### Backend (`backend/` — Python 3.11 AWS Lambda Modules)
+- **`shared/`:** Config & Secrets Manager loader, typed error envelope, `Decimal`-safe API Gateway responses, structured CloudWatch JSON logging, DynamoDB `TransactWriteItems` wrapper, idempotency locks (`SystemControl`), Cognito JWT + DB RBAC & NGO tenant isolation, Haversine geo helper, input validation (`6/6` unit tests passing).
+- **`ai/`:** Amazon Bedrock `converse` request analyzer with automatic deterministic fallback (`FALLBACK` on `ClientError`, `BotoCoreError`, `NotImplementedError`, or invalid JSON; advisory only, never auto-approves/rejects).
+- **`relief_requests/`:** Public (`WEBSITE`), `NGO_ASSISTED`, and `VOLUNTEER_ASSISTED` registration (`WR-101` atomic IDs, optional requester name & contact info, SHA-256 tracking code), S3 presigned upload URLs, sanitized public tracking, non-blocking duplicate candidate detection + review (`LEGITIMATE_SEPARATE` / `CONFIRMED_DUPLICATE`), and coordinator triage/approval/rejection/priority history (`9/9` unit tests passing).
+- **`inventory/` & `allocation/`:** 6 mutually exclusive stock buckets (`Available`, `Allocated`, `Picked Up`, `In Transit`, `Delivered`, `Return Pending`) with `qty_total` reconciliation invariant, immutable `InventoryMovements` ledger, deterministic explainable Python scoring engine (`POST /allocations/recommend`), partial fulfilment, multi-allocation per request, coordinator overrides, and `TransactWriteItems` concurrency/oversell prevention (`3/3` unit + thread-concurrency tests passing).
+- **`deliveries/`:** Volunteer assignment, guarded delivery state machine (`ASSIGNED → PICKED_UP → OUT_FOR_DELIVERY → DELIVERED` + exception states), S3 delivery proof presigned URLs, separate recipient confirmation (`CONFIRMATION_CODE`, `VERIFICATION_LINK`, `SHELTER_REP`, `AUTHORIZED_FALLBACK`), dynamic shelter demand changes (before & after pickup), coordinator-only physical return receipt restoration, zero-double-count transfers, and NGO coordinator listing endpoints (`GET /deliveries`, `GET /volunteers`, `GET /demand-changes`) (`3/3` unit tests passing).
+- **`integrations/`:**
+  - **Meta WhatsApp Cloud API:** Volunteer OTP phone connect/verify, `GET` webhook challenge, `X-Hub-Signature-256` verification, `SystemControl` event deduplication, verified-volunteer lookup, unregistered number rejection, and live `TASKS` / `DETAILS` / `STATUS` routing into `deliveries.service`.
+  - **Vapi AI Phone Assistant:** Consent + registered-phone-verified outbound call trigger and strictly read-only `GET /assistant/*` endpoints (`X-Vapi-Secret` verified; `405` on write methods).
+- **`admin/`:** Admin-only RBAC provisioning (`GET/POST/PATCH /admin/users`, `GET/POST /admin/ngos`), 100% DynamoDB-derived `GET /admin/analytics` & impact metrics, and daily `GET /admin/audit-logs` (`2/2` unit tests passing).
 
-## 3. Pending (Optional / Skipped by Choice)
-- Live AWS SAM deployment, live Bedrock model calls, and live Meta/Vapi webhook endpoints (skipped per hackathon local-only scope; all local integrations run against `moto` and deterministic/mocked adapters).
+### Infrastructure (`infrastructure/template.yaml`)
+- Full AWS SAM template declaring Amazon Cognito User Pool + `admin`/`coordinator`/`volunteer` groups (public admin self-registration disabled), private S3 `UploadsBucket` with CORS, Secrets Manager `IntegrationSecrets`, API Gateway REST API (`v1`) with throttling + `CognitoAuthorizer`, all 9 DynamoDB tables + GSIs, and least-privilege Lambda functions.
 
-## 4. Environment Readiness & Blockers
+### Frontend (`frontend/` — React + TypeScript + Vite + Tailwind CSS)
+- **Polished UI (PartVision-style):** Day/Night theme toggle (`ThemeProvider`), sticky glassmorphic `Navbar`, split-screen editorial Hero + Role-based Sign-In (`LoginPage.tsx`), zero `window.prompt()` dialogs (replaced with clean `Modal` workflows and volunteer dropdowns).
+- **Pages & Dashboards:**
+  - `PublicRequestPage.tsx`: Accessible public + assisted request intake with optional contact details and S3 upload.
+  - `TrackRequestPage.tsx`: 7-stage visual lifecycle stepper, sanitized status view, and recipient confirmation modal.
+  - `CoordinatorDashboard.tsx`: AI triage, duplicate review, explainable allocation & override, volunteer dispatch, segmented 6-bucket inventory bars, movement ledger, demand-change/return/transfer approvals.
+  - `VolunteerDashboard.tsx`: Assigned deliveries, status progression, S3 proof photo upload, shelter confirmation, demand-change reporting, offline beneficiary form, WhatsApp OTP connect, and Vapi call trigger.
+  - `AdminDashboard.tsx`: Live DB-driven impact & operational metrics, user/NGO provisioning, and audit log viewer.
 
-| Component | Status | Finding |
+### Local Dev Runner (`local_dev/`)
+- `local_dev/server.py` & `local_dev/seed.py`: Local API Gateway + `moto` DynamoDB/S3 emulator + local S3 upload proxy + pre-seeded NGOs, users, warehouse inventory, and duplicate-demo requests (`WR-101`, `WR-102`).
+
+### Verification Status
+- **Automated Backend & Local HTTP Tests (`python -m pytest`):** **27 passed in 16.30s** (unit, concurrency, E2E lifecycle, and live HTTP smoke test against `local_dev/server.py`).
+- **Frontend Production Build (`cd frontend && npm run build`):** `tsc && vite build` passed (`2.78s`).
+
+---
+
+## 2. What Is Currently Mocked vs. Real
+
+| Component | Current Status | Notes for Divyansh |
 |---|---|---|
-| Git / Node / npm | **Configured** | `git 2.53.0`, `node v24.3.0`, `npm 11.4.2` installed |
-| Python / pytest | **Configured (Local Mocks)** | `Python 3.11.9`, `pip 25.3`, `pytest 7.4.3`, `boto3 1.45.2`, `moto 5.2.7` installed |
-| Docker | **Partially Configured** | Docker CLI `29.4.3` installed, but Docker Desktop Linux engine daemon is not running |
-| AWS CLI & AWS SAM CLI | **Not Configured** | Neither `aws` nor `sam` is installed; no `~/.aws` config/credentials or `AWS_*` env vars found |
-| AWS Account / Region / IAM | **Unknown / Unverified** | Cannot verify until AWS CLI & credentials are configured |
-| Amazon Bedrock Access | **Unknown / Unverified** | Cannot verify model enablement until AWS credentials & region are configured |
-| Cognito / DynamoDB / Lambda / S3 | **Not Configured** | No provisioned resources or SAM stack found yet |
-| Meta WhatsApp Cloud API | **Not Configured** | Requires Meta App ID/Secret, Verify Token, Phone Number ID, Access Token, and public HTTPS webhook URL |
-| Vapi AI Phone Assistant | **Not Configured** | Requires Vapi API Key, Phone Number ID, Assistant ID, and public HTTPS API base URL for tool calls |
+| Local Python Lambdas + React UI | **Working Locally** | Verified via `local_dev/server.py` + `npm run dev` |
+| DynamoDB & S3 | **Emulated (`moto`)** | Real `boto3` code is complete; no live AWS tables provisioned yet |
+| Amazon Bedrock | **Fallback / Mocked** | `converse` integration is implemented; locally triggers `deterministic_fallback` (`FALLBACK`) |
+| Amazon Cognito | **Not Deployed** | Local mode uses `VITE_LOCAL_DEV=true` demo tokens; real Cognito pool is in `template.yaml` |
+| AWS CLI & AWS SAM CLI | **Not Installed** | Not installed on current machine (`aws` and `sam` missing) |
+| Meta WhatsApp & Vapi | **Mocked Adapters** | Webhook signature, dedupe, OTP, and read-only endpoints are tested locally; live external keys not configured |
 
-## 5. Immediate Next Steps (Upon User Approval)
-1. Set `C:\Users\LAKSH GUPTA\.gemini\antigravity\scratch\winterconnect` as the active workspace (or clone an existing GitHub remote if the team already created one).
-2. Install `awscli`, `aws-sam-cli`, and Python test dependencies (`boto3`, `moto`), and configure AWS credentials/region (`aws configure`).
-3. Confirm whether Meta WhatsApp and Vapi credentials are available now or should start behind mocked adapters.
-4. Begin **Phase 1: Foundation** implementation.
+---
+
+## 3. Handoff Guide for Divyansh — Next Steps
+
+### A. Quick Local Run (Verify Setup First)
+1. Clone & enter repo:
+   ```powershell
+   git clone https://github.com/lakshgupta260-dev/winterconnect.git
+   cd winterconnect
+   ```
+2. Install Python dependencies (if running on a second machine):
+   ```powershell
+   python -m pip install boto3 "moto[dynamodb,s3]" pytest
+   ```
+3. Create `frontend/.env.local` (gitignored) for local mode:
+   ```env
+   VITE_API_BASE_URL=http://localhost:8000/v1
+   VITE_LOCAL_DEV=true
+   VITE_COGNITO_REGION=us-east-1
+   VITE_COGNITO_USER_POOL_ID=
+   VITE_COGNITO_CLIENT_ID=
+   ```
+4. Install frontend dependencies & run tests:
+   ```powershell
+   cd frontend
+   npm install
+   cd ..
+   python -m pytest
+   ```
+5. Start the app locally in two terminals:
+   - Terminal 1: `python local_dev/server.py`
+   - Terminal 2: `cd frontend && npm run dev`
+
+### B. Connect Real AWS Services (Next Priority)
+1. **Install AWS CLI v2 & AWS SAM CLI (Windows PowerShell):**
+   ```powershell
+   winget install --accept-source-agreements --accept-package-agreements Amazon.AWSCLI
+   winget install --accept-source-agreements --accept-package-agreements Amazon.SAM-CLI
+   ```
+2. **Configure AWS Credentials & Verify Access:**
+   ```powershell
+   aws configure
+   aws sts get-caller-identity
+   ```
+3. **Enable Amazon Bedrock Model Access:**
+   - Open AWS Console → **Amazon Bedrock** → **Model access** in your target region (e.g., `us-east-1` or `ap-south-1`).
+   - Enable `Amazon Nova Lite` (`amazon.nova-lite-v1:0`) or update `BedrockModelId` parameter in `infrastructure/template.yaml` to an enabled model.
+4. **Deploy Backend & Cognito via AWS SAM:**
+   ```powershell
+   cd infrastructure
+   sam build
+   sam deploy --guided
+   ```
+   - Note the stack outputs: `ApiBaseUrl`, `UserPoolId`, `UserPoolClientId`, `UploadsBucketName`.
+5. **Provision Initial Users in Cognito + `UsersTable`:**
+   - Create initial `admin`, `coordinator`, and `volunteer` users via Cognito Admin API (`aws cognito-idp admin-create-user` + `admin-add-user-to-group`) and seed matching records in `WinterConnect_Users_<env>` (never allow public admin self-registration).
+6. **Point Frontend to Live AWS:**
+   - Update `frontend/.env.local` with the SAM outputs (`VITE_API_BASE_URL`, `VITE_COGNITO_REGION`, `VITE_COGNITO_USER_POOL_ID`, `VITE_COGNITO_CLIENT_ID`) and remove `VITE_LOCAL_DEV=true`.
+   - Rebuild/run `npm run dev` and test live Bedrock triage, Cognito sign-in, DynamoDB transactions, and S3 presigned uploads end to end.
+7. **(Optional) Populate Meta WhatsApp & Vapi Secrets:**
+   - Update `winterconnect/integrations/<env>` in AWS Secrets Manager with real `META_*` and `VAPI_*` values if testing live messaging/calls.
