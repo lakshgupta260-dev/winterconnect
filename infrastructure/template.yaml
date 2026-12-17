@@ -1,0 +1,511 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: WinterConnect — AI-powered winter-relief and volunteer coordination platform
+
+Parameters:
+  EnvironmentName:
+    Type: String
+    Default: dev
+    AllowedValues: [dev, staging, prod]
+  BedrockModelId:
+    Type: String
+    Default: amazon.nova-lite-v1:0
+  CorsAllowedOrigin:
+    Type: String
+    Default: '*'
+
+Globals:
+  Function:
+    Runtime: python3.11
+    Timeout: 15
+    MemorySize: 256
+    Architectures:
+      - x86_64
+    Environment:
+      Variables:
+        ENV_NAME: !Ref EnvironmentName
+        BEDROCK_MODEL_ID: !Ref BedrockModelId
+        CORS_ALLOWED_ORIGIN: !Ref CorsAllowedOrigin
+        REQUESTS_TABLE: !Ref RequestsTable
+        INVENTORY_TABLE: !Ref InventoryTable
+        ALLOCATIONS_TABLE: !Ref AllocationsTable
+        DELIVERIES_TABLE: !Ref DeliveriesTable
+        MOVEMENTS_TABLE: !Ref InventoryMovementsTable
+        DEMAND_CHANGES_TABLE: !Ref DemandChangesTable
+        USERS_TABLE: !Ref UsersTable
+        NGOS_TABLE: !Ref NGOsTable
+        SYSTEM_CONTROL_TABLE: !Ref SystemControlTable
+        UPLOADS_BUCKET: !Ref UploadsBucket
+        COGNITO_USER_POOL_ID: !Ref WinterConnectUserPool
+        INTEGRATION_SECRET_ARN: !Ref IntegrationSecrets
+
+Resources:
+  # ---------------------------------------------------------------------------
+  # Authentication — Amazon Cognito (No public Admin self-registration)
+  # ---------------------------------------------------------------------------
+  WinterConnectUserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub 'winterconnect-users-${EnvironmentName}'
+      UsernameAttributes:
+        - email
+      AutoVerifiedAttributes:
+        - email
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: true
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 8
+          RequireLowercase: true
+          RequireUppercase: true
+          RequireNumbers: true
+          RequireSymbols: false
+      Schema:
+        - Name: ngo_id
+          AttributeDataType: String
+          Mutable: true
+          Required: false
+
+  WinterConnectUserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: !Sub 'winterconnect-web-${EnvironmentName}'
+      UserPoolId: !Ref WinterConnectUserPool
+      GenerateSecret: false
+      ExplicitAuthFlows:
+        - ALLOW_USER_SRP_AUTH
+        - ALLOW_USER_PASSWORD_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+
+  AdminGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      GroupName: admin
+      UserPoolId: !Ref WinterConnectUserPool
+      Description: Platform administrators (provisioned securely only)
+
+  CoordinatorGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      GroupName: coordinator
+      UserPoolId: !Ref WinterConnectUserPool
+      Description: NGO Coordinators
+
+  VolunteerGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      GroupName: volunteer
+      UserPoolId: !Ref WinterConnectUserPool
+      Description: Verified Field Volunteers
+
+  # ---------------------------------------------------------------------------
+  # Storage & Secrets
+  # ---------------------------------------------------------------------------
+  UploadsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub 'winterconnect-uploads-${EnvironmentName}-${AWS::AccountId}'
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      CorsConfiguration:
+        CorsRules:
+          - AllowedHeaders: ['*']
+            AllowedMethods: [GET, PUT, HEAD]
+            AllowedOrigins:
+              - !Ref CorsAllowedOrigin
+            MaxAge: 3000
+
+  IntegrationSecrets:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: !Sub 'winterconnect/integrations/${EnvironmentName}'
+      Description: Meta WhatsApp Cloud API and Vapi credentials (populate via AWS Console/CLI)
+      SecretString: !Sub |
+        {
+          "META_APP_SECRET": "REPLACE_ME",
+          "META_VERIFY_TOKEN": "REPLACE_ME",
+          "META_ACCESS_TOKEN": "REPLACE_ME",
+          "META_PHONE_NUMBER_ID": "REPLACE_ME",
+          "VAPI_API_KEY": "REPLACE_ME",
+          "VAPI_ASSISTANT_ID": "REPLACE_ME",
+          "VAPI_PHONE_NUMBER_ID": "REPLACE_ME",
+          "VAPI_SERVICE_SECRET": "REPLACE_ME"
+        }
+
+  # ---------------------------------------------------------------------------
+  # API Gateway REST API
+  # ---------------------------------------------------------------------------
+  WinterConnectApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      Name: !Sub 'winterconnect-api-${EnvironmentName}'
+      StageName: v1
+      Cors:
+        AllowMethods: "'GET,POST,PATCH,PUT,DELETE,OPTIONS'"
+        AllowHeaders: "'Content-Type,Authorization,Idempotency-Key,X-Vapi-Secret'"
+        AllowOrigin: !Sub "'${CorsAllowedOrigin}'"
+      MethodSettings:
+        - ResourcePath: '/*'
+          HttpMethod: '*'
+          ThrottlingBurstLimit: 50
+          ThrottlingRateLimit: 25
+      Auth:
+        Authorizers:
+          CognitoAuthorizer:
+            UserPoolArn: !GetAtt WinterConnectUserPool.Arn
+
+  # ---------------------------------------------------------------------------
+  # DynamoDB Tables (Access-Pattern-Driven, PAY_PER_REQUEST)
+  # ---------------------------------------------------------------------------
+  RequestsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub 'WinterConnect_Requests_${EnvironmentName}'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: status
+          AttributeType: S
+        - AttributeName: priority_created_sk
+          AttributeType: S
+        - AttributeName: category
+          AttributeType: S
+        - AttributeName: created_at
+          AttributeType: S
+        - AttributeName: assigned_ngo_id
+          AttributeType: S
+        - AttributeName: ngo_status_sk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1_StatusPriority
+          KeySchema:
+            - AttributeName: status
+              KeyType: HASH
+            - AttributeName: priority_created_sk
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: GSI2_CategoryCreated
+          KeySchema:
+            - AttributeName: category
+              KeyType: HASH
+            - AttributeName: created_at
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: GSI3_NgoStatus
+          KeySchema:
+            - AttributeName: assigned_ngo_id
+              KeyType: HASH
+            - AttributeName: ngo_status_sk
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  InventoryTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub 'WinterConnect_Inventory_${EnvironmentName}'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: category
+          AttributeType: S
+        - AttributeName: avail_inv_sk
+          AttributeType: S
+        - AttributeName: ngo_id
+          AttributeType: S
+        - AttributeName: wh_cat_sk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1_CategoryAvailable
+          KeySchema:
+            - AttributeName: category
+              KeyType: HASH
+            - AttributeName: avail_inv_sk
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: GSI2_NgoInventory
+          KeySchema:
+            - AttributeName: ngo_id
+              KeyType: HASH
+            - AttributeName: wh_cat_sk
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  AllocationsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub 'WinterConnect_Allocations_${EnvironmentName}'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: request_id
+          AttributeType: S
+        - AttributeName: created_at
+          AttributeType: S
+        - AttributeName: ngo_id
+          AttributeType: S
+        - AttributeName: ngo_status_sk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1_RequestAllocations
+          KeySchema:
+            - AttributeName: request_id
+              KeyType: HASH
+            - AttributeName: created_at
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: GSI2_NgoAllocations
+          KeySchema:
+            - AttributeName: ngo_id
+              KeyType: HASH
+            - AttributeName: ngo_status_sk
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  DeliveriesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub 'WinterConnect_Deliveries_${EnvironmentName}'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: volunteer_id
+          AttributeType: S
+        - AttributeName: status_created_sk
+          AttributeType: S
+        - AttributeName: request_id
+          AttributeType: S
+        - AttributeName: created_at
+          AttributeType: S
+        - AttributeName: ngo_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1_VolunteerDeliveries
+          KeySchema:
+            - AttributeName: volunteer_id
+              KeyType: HASH
+            - AttributeName: status_created_sk
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: GSI2_RequestDeliveries
+          KeySchema:
+            - AttributeName: request_id
+              KeyType: HASH
+            - AttributeName: created_at
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: GSI3_NgoDeliveries
+          KeySchema:
+            - AttributeName: ngo_id
+              KeyType: HASH
+            - AttributeName: status_created_sk
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  InventoryMovementsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub 'WinterConnect_InventoryMovements_${EnvironmentName}'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: request_id
+          AttributeType: S
+        - AttributeName: timestamp
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1_RequestMovements
+          KeySchema:
+            - AttributeName: request_id
+              KeyType: HASH
+            - AttributeName: timestamp
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  DemandChangesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub 'WinterConnect_DemandChanges_${EnvironmentName}'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: ngo_id
+          AttributeType: S
+        - AttributeName: status_created_sk
+          AttributeType: S
+        - AttributeName: delivery_id
+          AttributeType: S
+        - AttributeName: created_at
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1_NgoDemandChanges
+          KeySchema:
+            - AttributeName: ngo_id
+              KeyType: HASH
+            - AttributeName: status_created_sk
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: GSI2_DeliveryDemandChanges
+          KeySchema:
+            - AttributeName: delivery_id
+              KeyType: HASH
+            - AttributeName: created_at
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  UsersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub 'WinterConnect_Users_${EnvironmentName}'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: whatsapp_number
+          AttributeType: S
+        - AttributeName: user_id
+          AttributeType: S
+        - AttributeName: ngo_id
+          AttributeType: S
+        - AttributeName: role_user_sk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1_WhatsAppLookup
+          KeySchema:
+            - AttributeName: whatsapp_number
+              KeyType: HASH
+            - AttributeName: user_id
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: GSI2_NgoUsers
+          KeySchema:
+            - AttributeName: ngo_id
+              KeyType: HASH
+            - AttributeName: role_user_sk
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  NGOsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub 'WinterConnect_NGOs_${EnvironmentName}'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+
+  SystemControlTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub 'WinterConnect_SystemControl_${EnvironmentName}'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+
+Outputs:
+  ApiBaseUrl:
+    Description: API Gateway invoke URL
+    Value: !Sub 'https://${WinterConnectApi}.execute-api.${AWS::Region}.amazonaws.com/v1'
+  UserPoolId:
+    Description: Cognito User Pool ID
+    Value: !Ref WinterConnectUserPool
+  UserPoolClientId:
+    Description: Cognito Web App Client ID
+    Value: !Ref WinterConnectUserPoolClient
+  UploadsBucketName:
+    Description: S3 Bucket for request attachments and delivery proofs
+    Value: !Ref UploadsBucket
