@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { CheckCircle2, Upload, AlertCircle } from "lucide-react";
+import { AlertCircle, CheckCircle2, HeartHandshake, Upload } from "lucide-react";
 import { api } from "../services/api";
 import { useAuth } from "../hooks/useAuth";
 import type {
@@ -70,34 +70,46 @@ export function PublicRequestPage() {
     }
   }
 
+  const inputCls =
+    "mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-sky-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white";
+  const labelCls = "block text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300";
+
   if (receipt) {
     return (
-      <div className="mx-auto max-w-2xl rounded-2xl border border-emerald-200 bg-white p-6 shadow-sm">
+      <div className="mx-auto max-w-2xl rounded-2xl border border-emerald-200 bg-white p-8 shadow-lg dark:border-emerald-800 dark:bg-slate-900">
         <div className="flex items-start gap-3">
-          <CheckCircle2 className="mt-0.5 h-7 w-7 text-emerald-600" />
+          <CheckCircle2 className="mt-0.5 h-8 w-8 text-emerald-600 dark:text-emerald-400" />
           <div>
-            <h2 className="text-xl font-bold text-slate-900">Request Registered</h2>
-            <p className="mt-1 text-sm text-slate-600">{receipt.message}</p>
+            <h2 className="text-2xl font-extrabold text-slate-900 dark:text-white">Request Registered</h2>
+            <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">{receipt.message}</p>
           </div>
         </div>
 
-        <div className="mt-5 grid grid-cols-1 gap-4 rounded-xl bg-slate-50 p-4 sm:grid-cols-2">
+        <div className="mt-6 grid grid-cols-1 gap-4 rounded-xl bg-slate-50 p-5 dark:bg-slate-800/70 sm:grid-cols-2">
           <div>
-            <div className="text-xs font-medium uppercase text-slate-500">Request ID</div>
-            <div className="mt-1 text-2xl font-bold text-sky-800">{receipt.request_id}</div>
+            <div className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Request ID
+            </div>
+            <div className="mt-1 text-3xl font-extrabold text-sky-700 dark:text-sky-400">
+              {receipt.request_id}
+            </div>
           </div>
           <div>
-            <div className="text-xs font-medium uppercase text-slate-500">Verification Tracking Code</div>
-            <div className="mt-1 text-2xl font-mono font-bold text-slate-900">{receipt.tracking_code}</div>
+            <div className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Verification Tracking Code
+            </div>
+            <div className="mt-1 font-mono text-3xl font-extrabold text-slate-900 dark:text-white">
+              {receipt.tracking_code}
+            </div>
           </div>
         </div>
 
         {receipt.ai_analysis?.summary && (
-          <div className="mt-4 rounded-xl border border-sky-100 bg-sky-50 p-4 text-sm">
-            <div className="font-semibold text-sky-900">
-              AI Triage Summary ({receipt.ai_analysis.status})
+          <div className="mt-4 rounded-xl border border-sky-200 bg-sky-50 p-4 text-sm dark:border-sky-800 dark:bg-sky-950/50">
+            <div className="font-bold text-sky-900 dark:text-sky-300">
+              AI Triage Summary ({receipt.ai_analysis.status} · {receipt.ai_analysis.suggested_urgency})
             </div>
-            <p className="mt-1 text-sky-800">{receipt.ai_analysis.summary}</p>
+            <p className="mt-1 text-sky-800 dark:text-sky-200">{receipt.ai_analysis.summary}</p>
           </div>
         )}
 
@@ -109,7 +121,7 @@ export function PublicRequestPage() {
             setLandmark("");
             setFile(null);
           }}
-          className="mt-6 rounded-lg bg-sky-700 px-4 py-2 text-sm font-medium text-white hover:bg-sky-800"
+          className="mt-6 rounded-xl bg-sky-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-sky-800"
         >
           Submit Another Request
         </button>
@@ -118,21 +130,29 @@ export function PublicRequestPage() {
   }
 
   return (
-    <div className="mx-auto max-w-2xl rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-      <div className="mb-5">
-        <h1 className="text-2xl font-bold text-slate-900">Request Winter Relief Assistance</h1>
-        <p className="mt-1 text-sm text-slate-600">
-          No account or phone number is required. Volunteers and NGO staff can also submit on behalf of people without internet access.
-        </p>
-        {user && (
-          <div className="mt-2 inline-block rounded-full bg-sky-50 px-3 py-1 text-xs font-semibold text-sky-800">
-            Submitting as {defaultSource.replace("_", " ")}
+    <div className="mx-auto max-w-3xl rounded-2xl border border-slate-200 bg-white p-7 shadow-lg dark:border-slate-800 dark:bg-slate-900">
+      <div className="mb-6 flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-5 dark:border-slate-800">
+        <div>
+          <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-sky-700 dark:text-sky-400">
+            <HeartHandshake className="h-4 w-4" />
+            Accessible Intake — No Login Required
           </div>
+          <h1 className="mt-1 text-2xl font-extrabold text-slate-900 dark:text-white">
+            Request Winter Relief Assistance
+          </h1>
+          <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
+            Contact details are optional. Volunteers and NGO staff may register requests on behalf of anyone without internet access.
+          </p>
+        </div>
+        {user && (
+          <span className="rounded-full bg-sky-100 px-3 py-1 text-xs font-bold text-sky-800 dark:bg-sky-950 dark:text-sky-300">
+            {defaultSource.replace("_", " ")}
+          </span>
         )}
       </div>
 
       {error && (
-        <div className="mb-4 flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+        <div className="mb-5 flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-300">
           <AlertCircle className="h-4 w-4 shrink-0" />
           <span>{error}</span>
         </div>
@@ -141,62 +161,58 @@ export function PublicRequestPage() {
       <form onSubmit={handleSubmit} className="space-y-4">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div>
-            <label className="block text-sm font-medium text-slate-700">
-              Requester / Shelter Name <span className="text-slate-400">(optional)</span>
-            </label>
+            <label className={labelCls}>Requester / Shelter Name (Optional)</label>
             <input
               type="text"
               value={requesterName}
               onChange={(e) => setRequesterName(e.target.value)}
               placeholder="e.g. Kashmere Gate Shelter"
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-sky-600 focus:outline-none"
+              className={inputCls}
             />
           </div>
           <div>
-            <label className="block text-sm font-medium text-slate-700">
-              Contact Number <span className="text-slate-400">(optional)</span>
-            </label>
+            <label className={labelCls}>Contact Number (Optional)</label>
             <input
               type="text"
               value={contactNumber}
               onChange={(e) => setContactNumber(e.target.value)}
               placeholder="+91..."
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-sky-600 focus:outline-none"
+              className={inputCls}
             />
           </div>
         </div>
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div>
-            <label className="block text-sm font-medium text-slate-700">Location *</label>
+            <label className={labelCls}>Location *</label>
             <input
               type="text"
               required
               value={locationText}
               onChange={(e) => setLocationText(e.target.value)}
               placeholder="Street, shelter, or camp name"
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-sky-600 focus:outline-none"
+              className={inputCls}
             />
           </div>
           <div>
-            <label className="block text-sm font-medium text-slate-700">Landmark</label>
+            <label className={labelCls}>Landmark</label>
             <input
               type="text"
               value={landmark}
               onChange={(e) => setLandmark(e.target.value)}
               placeholder="Near metro gate, bridge, etc."
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-sky-600 focus:outline-none"
+              className={inputCls}
             />
           </div>
         </div>
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
           <div className="sm:col-span-2">
-            <label className="block text-sm font-medium text-slate-700">Assistance Category *</label>
+            <label className={labelCls}>Assistance Category *</label>
             <select
               value={category}
               onChange={(e) => setCategory(e.target.value as AssistanceCategory)}
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-sky-600 focus:outline-none"
+              className={inputCls}
             >
               <option value="BLANKETS">Blankets</option>
               <option value="WARM_CLOTHES">Warm Clothes</option>
@@ -206,35 +222,35 @@ export function PublicRequestPage() {
             </select>
           </div>
           <div>
-            <label className="block text-sm font-medium text-slate-700">Quantity *</label>
+            <label className={labelCls}>Quantity *</label>
             <input
               type="number"
               min={1}
               required
               value={requiredQty}
               onChange={(e) => setRequiredQty(Number(e.target.value))}
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-sky-600 focus:outline-none"
+              className={inputCls}
             />
           </div>
           <div>
-            <label className="block text-sm font-medium text-slate-700">People Affected *</label>
+            <label className={labelCls}>People Affected *</label>
             <input
               type="number"
               min={1}
               required
               value={peopleAffected}
               onChange={(e) => setPeopleAffected(Number(e.target.value))}
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-sky-600 focus:outline-none"
+              className={inputCls}
             />
           </div>
         </div>
 
         <div>
-          <label className="block text-sm font-medium text-slate-700">Urgency *</label>
+          <label className={labelCls}>Urgency *</label>
           <select
             value={urgency}
             onChange={(e) => setUrgency(e.target.value as UrgencyLevel)}
-            className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-sky-600 focus:outline-none"
+            className={inputCls}
           >
             <option value="LOW">Low</option>
             <option value="MEDIUM">Medium</option>
@@ -244,22 +260,20 @@ export function PublicRequestPage() {
         </div>
 
         <div>
-          <label className="block text-sm font-medium text-slate-700">Situation Description *</label>
+          <label className={labelCls}>Situation Description *</label>
           <textarea
             rows={3}
             required
             value={description}
             onChange={(e) => setDescription(e.target.value)}
-            placeholder="Describe who needs help, weather conditions, and any urgent details..."
-            className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-sky-600 focus:outline-none"
+            placeholder="Describe who needs help, weather conditions, and urgent details..."
+            className={inputCls}
           />
         </div>
 
         <div>
-          <label className="block text-sm font-medium text-slate-700">
-            Supporting Photo <span className="text-slate-400">(optional, JPG/PNG/WebP)</span>
-          </label>
-          <label className="mt-1 flex cursor-pointer items-center gap-2 rounded-lg border border-dashed border-slate-300 px-3 py-2 text-sm text-slate-600 hover:bg-slate-50">
+          <label className={labelCls}>Supporting Photo (Optional, JPG/PNG/WebP)</label>
+          <label className="mt-1.5 flex cursor-pointer items-center gap-2 rounded-xl border border-dashed border-slate-300 px-4 py-3 text-sm text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800/40">
             <Upload className="h-4 w-4" />
             <span>{file ? file.name : "Choose an image..."}</span>
             <input
@@ -274,9 +288,9 @@ export function PublicRequestPage() {
         <button
           type="submit"
           disabled={submitting}
-          className="w-full rounded-lg bg-sky-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-sky-800 disabled:opacity-50"
+          className="w-full rounded-xl bg-sky-700 px-4 py-3 text-sm font-bold tracking-wide text-white shadow-sm transition hover:bg-sky-800 disabled:opacity-50 dark:bg-sky-600 dark:hover:bg-sky-500"
         >
-          {submitting ? "Submitting Request..." : "Submit Assistance Request"}
+          {submitting ? "Submitting Request..." : "SUBMIT ASSISTANCE REQUEST"}
         </button>
       </form>
     </div>

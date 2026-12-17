@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { AlertTriangle, Boxes, Check, RefreshCw, Sparkles, Truck, X } from "lucide-react";
+import { Modal } from "../components/Modal";
 import { api } from "../services/api";
 import type { AuthUser } from "../services/auth";
 import type {
@@ -12,6 +13,7 @@ import type {
   InventoryItem,
   InventoryMovement,
   ReliefRequest,
+  UrgencyLevel,
   VolunteerSummary,
 } from "../types/api";
 
@@ -36,11 +38,34 @@ export function CoordinatorDashboard({ user }: { user: AuthUser }) {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  // Inventory form
+  // Inventory create form
   const [whId, setWhId] = useState("WH01");
   const [whName, setWhName] = useState("Central Relief Warehouse");
   const [invCat, setInvCat] = useState<AssistanceCategory>("BLANKETS");
   const [initQty, setInitQty] = useState(50);
+
+  // Modal states (zero window.prompt)
+  const [reviewModal, setReviewModal] = useState<{
+    reqId: string;
+    decision: "REJECT" | "REQUEST_INFO" | "ADJUST_PRIORITY";
+  } | null>(null);
+  const [reviewReason, setReviewReason] = useState("");
+  const [reviewPriority, setReviewPriority] = useState<UrgencyLevel>("HIGH");
+
+  const [overrideModal, setOverrideModal] = useState<AllocationRecommendation | null>(null);
+  const [overrideQty, setOverrideQty] = useState(10);
+  const [overrideReason, setOverrideReason] = useState("");
+
+  const [assignModal, setAssignModal] = useState<AllocationRecord | null>(null);
+  const [assignVolId, setAssignVolId] = useState("");
+
+  const [adjustModal, setAdjustModal] = useState<InventoryItem | null>(null);
+  const [adjustDelta, setAdjustDelta] = useState(10);
+  const [adjustReason, setAdjustReason] = useState("");
+
+  const [transferModal, setTransferModal] = useState<DeliveryRecord | null>(null);
+  const [transferTargetReq, setTransferTargetReq] = useState("");
+  const [transferReason, setTransferReason] = useState("");
 
   async function refreshAll() {
     setLoading(true);
@@ -60,6 +85,9 @@ export function CoordinatorDashboard({ user }: { user: AuthUser }) {
       setVolunteers(volRes.items);
       setDeliveries(delivRes.items);
       setDemandChanges(dcRes.items);
+      if (volRes.items.length > 0 && !assignVolId) {
+        setAssignVolId(volRes.items[0].user_id);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load coordinator data.");
     } finally {
@@ -82,26 +110,33 @@ export function CoordinatorDashboard({ user }: { user: AuthUser }) {
     }
   }
 
-  async function handleReviewRequest(reqId: string, decision: "APPROVE" | "REJECT" | "REQUEST_INFO" | "ADJUST_PRIORITY") {
-    let reason: string | undefined;
-    let priority: string | undefined;
-    if (decision === "REJECT" || decision === "REQUEST_INFO") {
-      const input = window.prompt(`Enter reason for ${decision}:`);
-      if (!input) return;
-      reason = input;
-    }
-    if (decision === "ADJUST_PRIORITY") {
-      const pri = window.prompt("Enter new priority (LOW, MEDIUM, HIGH, CRITICAL):", "HIGH");
-      if (!pri) return;
-      priority = pri.toUpperCase();
-      reason = window.prompt("Reason for priority change:") || "Coordinator adjustment";
-    }
+  async function handleApproveQuick(reqId: string) {
+    setError(null);
     try {
-      await api.reviewRequest(user.idToken, reqId, { decision, reason, priority });
-      setStatusMsg(`Request ${reqId} updated (${decision}).`);
+      await api.reviewRequest(user.idToken, reqId, { decision: "APPROVE", reason: "Coordinator approved" });
+      setStatusMsg(`Request ${reqId} approved and ready for allocation.`);
       await refreshAll();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Action failed.");
+      setError(err instanceof Error ? err.message : "Approval failed.");
+    }
+  }
+
+  async function submitReviewModal(e: React.FormEvent) {
+    e.preventDefault();
+    if (!reviewModal) return;
+    setError(null);
+    try {
+      await api.reviewRequest(user.idToken, reviewModal.reqId, {
+        decision: reviewModal.decision,
+        reason: reviewReason,
+        ...(reviewModal.decision === "ADJUST_PRIORITY" ? { priority: reviewPriority } : {}),
+      });
+      setStatusMsg(`Request ${reviewModal.reqId} updated (${reviewModal.decision}).`);
+      setReviewModal(null);
+      setReviewReason("");
+      await refreshAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Review update failed.");
     }
   }
 
@@ -117,48 +152,39 @@ export function CoordinatorDashboard({ user }: { user: AuthUser }) {
     }
   }
 
-  async function handleReserve(rec: AllocationRecommendation, override = false) {
+  async function handleReserve(rec: AllocationRecommendation, override = false, qty?: number, reason?: string) {
     if (!selectedReq) return;
-    let qty = rec.recommended_qty;
-    let overrideReason: string | undefined;
-    if (override) {
-      const qtyStr = window.prompt("Override quantity:", String(rec.recommended_qty));
-      if (!qtyStr) return;
-      qty = Number(qtyStr);
-      const reason = window.prompt("Override reason (required):");
-      if (!reason) return;
-      overrideReason = reason;
-    }
+    setError(null);
     try {
+      const finalQty = qty ?? rec.recommended_qty;
       const res = await api.createAllocation(user.idToken, {
         request_id: selectedReq.request_id,
         inventory_id: rec.inventory_id,
-        quantity: qty,
+        quantity: finalQty,
         is_override: override,
-        override_reason: overrideReason,
+        override_reason: reason,
         recommendation_snapshot: rec,
       });
-      setStatusMsg(`Reserved ${qty} units (${res.allocation.allocation_id}). Request status: ${res.request_status}.`);
+      setStatusMsg(`Reserved ${finalQty} units (${res.allocation.allocation_id}). Request status: ${res.request_status}.`);
       setRecs([]);
+      setOverrideModal(null);
+      setOverrideReason("");
       await refreshAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Reservation failed (stock may have changed).");
     }
   }
 
-  async function handleAssignVolunteer(alloc: AllocationRecord) {
-    if (volunteers.length === 0) {
-      setError("No active volunteers found in your NGO.");
-      return;
-    }
-    const listText = volunteers.map((v) => `${v.user_id} (${v.name}, active: ${v.active_deliveries_count})`).join("\n");
-    const volId = window.prompt(`Enter Volunteer ID to assign:\n${listText}`, volunteers[0].user_id);
-    if (!volId) return;
+  async function submitAssignVolunteer(e: React.FormEvent) {
+    e.preventDefault();
+    if (!assignModal || !assignVolId) return;
+    setError(null);
     try {
-      const res = await api.assignVolunteer(user.idToken, alloc.allocation_id, volId.trim());
+      const res = await api.assignVolunteer(user.idToken, assignModal.allocation_id, assignVolId);
       setStatusMsg(
-        `Assigned ${volId} to ${res.delivery.delivery_id}. Recipient confirmation code: ${res.confirmation_code}`
+        `Assigned ${assignVolId} to ${res.delivery.delivery_id}. Recipient confirmation code: ${res.confirmation_code}`
       );
+      setAssignModal(null);
       await refreshAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Assignment failed.");
@@ -167,6 +193,7 @@ export function CoordinatorDashboard({ user }: { user: AuthUser }) {
 
   async function handleCreateInventory(e: React.FormEvent) {
     e.preventDefault();
+    setError(null);
     try {
       await api.createInventory(user.idToken, {
         warehouse_id: whId,
@@ -174,24 +201,46 @@ export function CoordinatorDashboard({ user }: { user: AuthUser }) {
         category: invCat,
         initial_qty: Number(initQty),
       });
-      setStatusMsg(`Created inventory ${whId} (${invCat}).`);
+      setStatusMsg(`Added warehouse SKU ${whId} (${invCat}).`);
       await refreshAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to create inventory.");
     }
   }
 
-  async function handleAdjustStock(invId: string) {
-    const deltaStr = window.prompt("Enter stock change (e.g. +20 or -5):");
-    if (!deltaStr) return;
-    const reason = window.prompt("Reason for adjustment (recorded in ledger):");
-    if (!reason) return;
+  async function submitAdjustStock(e: React.FormEvent) {
+    e.preventDefault();
+    if (!adjustModal) return;
+    setError(null);
     try {
-      await api.adjustInventory(user.idToken, invId, Number(deltaStr), reason);
-      setStatusMsg(`Adjusted ${invId} by ${deltaStr}.`);
+      await api.adjustInventory(user.idToken, adjustModal.inventory_id, Number(adjustDelta), adjustReason);
+      setStatusMsg(`Adjusted ${adjustModal.inventory_id} by ${adjustDelta}.`);
+      setAdjustModal(null);
+      setAdjustReason("");
       await refreshAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Adjustment failed.");
+    }
+  }
+
+  async function submitTransfer(e: React.FormEvent) {
+    e.preventDefault();
+    if (!transferModal) return;
+    setError(null);
+    try {
+      await api.transferDelivery(
+        user.idToken,
+        transferModal.delivery_id,
+        transferTargetReq.trim().toUpperCase(),
+        transferReason || "Coordinator transfer"
+      );
+      setStatusMsg(`Transferred ${transferModal.delivery_id} to ${transferTargetReq.toUpperCase()}.`);
+      setTransferModal(null);
+      setTransferTargetReq("");
+      setTransferReason("");
+      await refreshAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Transfer failed.");
     }
   }
 
@@ -205,91 +254,167 @@ export function CoordinatorDashboard({ user }: { user: AuthUser }) {
     }
   }
 
+  const cardCls =
+    "rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900";
+  const inputCls =
+    "w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-sky-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white";
+
+  const pendingCount = requests.filter((r) => ["RECEIVED", "UNDER_REVIEW", "INFO_REQUESTED"].includes(r.status)).length;
+  const approvedCount = requests.filter((r) => ["APPROVED", "PARTIALLY_ALLOCATED"].includes(r.status)).length;
+  const lowStockCount = inventory.filter((i) => i.low_stock_alert).length;
+
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900">NGO Coordinator Workspace</h1>
-          <p className="text-xs text-slate-500">NGO Scope: {user.ngoId || "Unassigned"}</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {(["triage", "allocate", "inventory", "deliveries"] as Tab[]).map((t) => (
+      {/* Header & KPI Strip */}
+      <div className={cardCls}>
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h1 className="text-2xl font-extrabold text-slate-900 dark:text-white">NGO Coordinator Console</h1>
+            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+              Tenant Scope: {user.ngoId || "Unassigned"} · {volunteers.length} active volunteers
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {(["triage", "allocate", "inventory", "deliveries"] as Tab[]).map((t) => (
+              <button
+                key={t}
+                onClick={() => setTab(t)}
+                className={`rounded-xl px-3.5 py-2 text-xs font-bold uppercase tracking-wider transition ${
+                  tab === t
+                    ? "bg-sky-700 text-white shadow-sm"
+                    : "bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                }`}
+              >
+                {t}
+              </button>
+            ))}
             <button
-              key={t}
-              onClick={() => setTab(t)}
-              className={`rounded-lg px-3 py-1.5 text-sm font-medium capitalize ${
-                tab === t ? "bg-sky-700 text-white" : "bg-slate-100 text-slate-700 hover:bg-slate-200"
-              }`}
+              onClick={refreshAll}
+              disabled={loading}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
             >
-              {t}
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+              Refresh
             </button>
-          ))}
-          <button
-            onClick={refreshAll}
-            disabled={loading}
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-            Refresh
-          </button>
+          </div>
+        </div>
+
+        <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-800/60">
+            <div className="text-[11px] font-semibold uppercase text-slate-500 dark:text-slate-400">Pending Triage</div>
+            <div className="mt-1 text-2xl font-extrabold text-slate-900 dark:text-white">{pendingCount}</div>
+          </div>
+          <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-800/60">
+            <div className="text-[11px] font-semibold uppercase text-slate-500 dark:text-slate-400">Ready to Allocate</div>
+            <div className="mt-1 text-2xl font-extrabold text-sky-700 dark:text-sky-400">{approvedCount}</div>
+          </div>
+          <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-800/60">
+            <div className="text-[11px] font-semibold uppercase text-slate-500 dark:text-slate-400">Active Deliveries</div>
+            <div className="mt-1 text-2xl font-extrabold text-indigo-700 dark:text-indigo-400">{deliveries.length}</div>
+          </div>
+          <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-800/60">
+            <div className="text-[11px] font-semibold uppercase text-slate-500 dark:text-slate-400">Low Stock SKUs</div>
+            <div className="mt-1 text-2xl font-extrabold text-amber-600 dark:text-amber-400">{lowStockCount}</div>
+          </div>
         </div>
       </div>
 
-      {error && <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</div>}
-      {statusMsg && <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">{statusMsg}</div>}
+      {error && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 p-3.5 text-sm text-rose-700 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-300">
+          {error}
+        </div>
+      )}
+      {statusMsg && (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-sm text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+          {statusMsg}
+        </div>
+      )}
 
       {tab === "triage" && (
         <div className="space-y-4">
           {requests.map((r) => (
-            <div key={r.request_id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
+            <div key={r.request_id} className={cardCls}>
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div className="space-y-1.5">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-bold text-slate-900">{r.request_id}</span>
-                    <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">{r.status}</span>
-                    <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-800">{r.priority}</span>
+                    <span className="text-base font-extrabold text-slate-900 dark:text-white">{r.request_id}</span>
+                    <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-bold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                      {r.status}
+                    </span>
+                    <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-800 dark:bg-amber-950 dark:text-amber-300">
+                      {r.priority}
+                    </span>
                     {r.duplicate_warning && (
                       <button
                         onClick={() => handleInspectDuplicates(r)}
-                        className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2.5 py-0.5 text-xs font-semibold text-rose-800"
+                        className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2.5 py-0.5 text-xs font-bold text-rose-800 dark:bg-rose-950 dark:text-rose-300"
                       >
                         <AlertTriangle className="h-3 w-3" /> {r.duplicate_count} Duplicate Warning(s)
                       </button>
                     )}
                   </div>
-                  <div className="mt-1 text-sm font-medium text-slate-800">
-                    {r.category} — Qty {r.required_qty} (Remaining {r.remaining_qty}) · {r.people_affected} people · {r.location_text}
+                  <div className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+                    {r.category} — Qty {r.required_qty} (Remaining {r.remaining_qty}) · {r.people_affected} people ·{" "}
+                    {r.location_text}
                   </div>
-                  <p className="mt-1 text-xs text-slate-600">{r.description}</p>
+                  <p className="text-xs text-slate-600 dark:text-slate-400">{r.description}</p>
                   {r.ai_analysis?.summary && (
-                    <div className="mt-2 flex items-start gap-1.5 rounded-lg bg-sky-50 p-2 text-xs text-sky-900">
-                      <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-700" />
+                    <div className="mt-2 flex items-start gap-2 rounded-xl bg-sky-50 p-3 text-xs text-sky-900 dark:bg-sky-950/40 dark:text-sky-200">
+                      <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-700 dark:text-sky-400" />
                       <span>
-                        <strong>AI ({r.ai_analysis.status} · {r.ai_analysis.suggested_urgency}):</strong> {r.ai_analysis.summary} — <em>{r.ai_analysis.reason}</em>
+                        <strong>
+                          AI ({r.ai_analysis.status} · {r.ai_analysis.suggested_urgency}):
+                        </strong>{" "}
+                        {r.ai_analysis.summary} — <em>{r.ai_analysis.reason}</em>
                       </span>
                     </div>
                   )}
                 </div>
 
-                <div className="flex flex-wrap gap-1.5">
+                <div className="flex flex-wrap gap-2">
                   {["RECEIVED", "UNDER_REVIEW", "INFO_REQUESTED"].includes(r.status) && (
                     <>
-                      <button onClick={() => handleReviewRequest(r.request_id, "APPROVE")} className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700">
+                      <button
+                        onClick={() => handleApproveQuick(r.request_id)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
+                      >
                         <Check className="h-3.5 w-3.5" /> Approve
                       </button>
-                      <button onClick={() => handleReviewRequest(r.request_id, "REQUEST_INFO")} className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-700">
+                      <button
+                        onClick={() => {
+                          setReviewReason("");
+                          setReviewModal({ reqId: r.request_id, decision: "REQUEST_INFO" });
+                        }}
+                        className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-300"
+                      >
                         Request Info
                       </button>
-                      <button onClick={() => handleReviewRequest(r.request_id, "REJECT")} className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-700">
+                      <button
+                        onClick={() => {
+                          setReviewReason("");
+                          setReviewModal({ reqId: r.request_id, decision: "REJECT" });
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-rose-700"
+                      >
                         <X className="h-3.5 w-3.5" /> Reject
                       </button>
                     </>
                   )}
-                  <button onClick={() => handleReviewRequest(r.request_id, "ADJUST_PRIORITY")} className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-700">
+                  <button
+                    onClick={() => {
+                      setReviewPriority(r.priority);
+                      setReviewReason("");
+                      setReviewModal({ reqId: r.request_id, decision: "ADJUST_PRIORITY" });
+                    }}
+                    className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-300"
+                  >
                     Priority
                   </button>
                   {["APPROVED", "PARTIALLY_ALLOCATED"].includes(r.status) && (
-                    <button onClick={() => handleRecommend(r)} className="rounded-lg bg-sky-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-800">
+                    <button
+                      onClick={() => handleRecommend(r)}
+                      className="rounded-lg bg-sky-700 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-sky-800"
+                    >
                       Recommend Allocation
                     </button>
                   )}
@@ -297,23 +422,37 @@ export function CoordinatorDashboard({ user }: { user: AuthUser }) {
               </div>
 
               {selectedReq?.request_id === r.request_id && duplicates.length > 0 && (
-                <div className="mt-3 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs space-y-2">
-                  <div className="font-semibold text-rose-900">Duplicate Candidates (Review Only — Never Auto-Rejected)</div>
+                <div className="mt-4 space-y-2 rounded-xl border border-rose-200 bg-rose-50 p-3.5 text-xs dark:border-rose-800 dark:bg-rose-950/40">
+                  <div className="font-bold text-rose-900 dark:text-rose-200">
+                    Duplicate Candidates (Advisory Warning — Never Auto-Rejected)
+                  </div>
                   {duplicates.map((d) => (
-                    <div key={d.candidate_request_id} className="flex flex-wrap items-center justify-between gap-2 rounded bg-white p-2">
-                      <span>
-                        <strong>{d.candidate_request_id}</strong> (Score: {Math.round(d.similarity_score * 100)}%) · Status: {d.review_outcome}
+                    <div
+                      key={d.candidate_request_id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white p-2.5 dark:bg-slate-900"
+                    >
+                      <span className="dark:text-slate-200">
+                        <strong>{d.candidate_request_id}</strong> ({Math.round(d.similarity_score * 100)}% match) ·{" "}
+                        {d.review_outcome}
                       </span>
                       <div className="flex gap-1.5">
                         <button
-                          onClick={() => api.reviewDuplicateCandidate(user.idToken, r.request_id, d.candidate_request_id, "LEGITIMATE_SEPARATE").then(() => handleInspectDuplicates(r))}
-                          className="rounded bg-emerald-600 px-2 py-1 text-white"
+                          onClick={() =>
+                            api
+                              .reviewDuplicateCandidate(user.idToken, r.request_id, d.candidate_request_id, "LEGITIMATE_SEPARATE")
+                              .then(() => handleInspectDuplicates(r))
+                          }
+                          className="rounded-md bg-emerald-600 px-2.5 py-1 font-semibold text-white"
                         >
                           Legitimate Separate
                         </button>
                         <button
-                          onClick={() => api.reviewDuplicateCandidate(user.idToken, r.request_id, d.candidate_request_id, "CONFIRMED_DUPLICATE").then(() => handleInspectDuplicates(r))}
-                          className="rounded bg-rose-600 px-2 py-1 text-white"
+                          onClick={() =>
+                            api
+                              .reviewDuplicateCandidate(user.idToken, r.request_id, d.candidate_request_id, "CONFIRMED_DUPLICATE")
+                              .then(() => handleInspectDuplicates(r))
+                          }
+                          className="rounded-md bg-rose-600 px-2.5 py-1 font-semibold text-white"
                         >
                           Confirm Duplicate
                         </button>
@@ -330,26 +469,36 @@ export function CoordinatorDashboard({ user }: { user: AuthUser }) {
       {tab === "allocate" && (
         <div className="space-y-6">
           {selectedReq && recs.length > 0 && (
-            <div className="rounded-2xl border border-sky-200 bg-white p-5 shadow-sm space-y-3">
-              <h2 className="text-lg font-bold text-slate-900">
-                Allocation Recommendations for {selectedReq.request_id} (Remaining: {selectedReq.remaining_qty})
+            <div className={`${cardCls} border-sky-300 dark:border-sky-800 space-y-3`}>
+              <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">
+                Explainable Allocation Engine — {selectedReq.request_id} (Remaining: {selectedReq.remaining_qty})
               </h2>
               {recs.map((rec) => (
-                <div key={rec.inventory_id} className="rounded-xl border border-slate-200 p-4 space-y-2">
+                <div key={rec.inventory_id} className="rounded-xl border border-slate-200 p-4 dark:border-slate-700 space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="font-semibold text-slate-900">
+                    <div className="font-bold text-slate-900 dark:text-white">
                       #{rec.rank} {rec.warehouse_name} — Recommend {rec.recommended_qty} units ({rec.fulfilment_percent}%)
                     </div>
-                    <span className="rounded-full bg-sky-100 px-2.5 py-0.5 text-xs font-bold text-sky-800">
+                    <span className="rounded-full bg-sky-100 px-3 py-0.5 text-xs font-bold text-sky-800 dark:bg-sky-950 dark:text-sky-300">
                       Score {rec.score} · {rec.feasibility} Feasibility
                     </span>
                   </div>
-                  <p className="text-xs text-slate-700">{rec.explanation}</p>
+                  <p className="text-xs text-slate-600 dark:text-slate-300">{rec.explanation}</p>
                   <div className="flex gap-2">
-                    <button onClick={() => handleReserve(rec, false)} className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700">
+                    <button
+                      onClick={() => handleReserve(rec, false)}
+                      className="rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
+                    >
                       Approve & Reserve {rec.recommended_qty}
                     </button>
-                    <button onClick={() => handleReserve(rec, true)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700">
+                    <button
+                      onClick={() => {
+                        setOverrideQty(rec.recommended_qty);
+                        setOverrideReason("");
+                        setOverrideModal(rec);
+                      }}
+                      className="rounded-lg border border-slate-300 px-3.5 py-1.5 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-300"
+                    >
                       Override Quantity
                     </button>
                   </div>
@@ -358,16 +507,25 @@ export function CoordinatorDashboard({ user }: { user: AuthUser }) {
             </div>
           )}
 
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <h2 className="text-lg font-bold text-slate-900">Reserved Allocations Ready for Volunteer Dispatch</h2>
+          <div className={cardCls}>
+            <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">
+              Reserved Allocations Ready for Dispatch
+            </h2>
             <div className="mt-3 space-y-2">
               {allocations.map((a) => (
-                <div key={a.allocation_id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 p-3 text-sm">
-                  <div>
-                    <strong>{a.allocation_id}</strong> → {a.request_id} · {a.allocated_qty} {a.category} (Assigned: {a.assigned_qty || 0}) · <span>{a.status}</span>
+                <div
+                  key={a.allocation_id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 p-3.5 text-sm dark:border-slate-700"
+                >
+                  <div className="dark:text-slate-200">
+                    <strong>{a.allocation_id}</strong> → {a.request_id} · {a.allocated_qty} {a.category} (Assigned:{" "}
+                    {a.assigned_qty || 0}) · <span className="font-semibold">{a.status}</span>
                   </div>
                   {(a.assigned_qty || 0) < a.allocated_qty && (
-                    <button onClick={() => handleAssignVolunteer(a)} className="inline-flex items-center gap-1 rounded-lg bg-sky-700 px-3 py-1.5 text-xs font-semibold text-white">
+                    <button
+                      onClick={() => setAssignModal(a)}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-sky-700 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-sky-800"
+                    >
                       <Truck className="h-3.5 w-3.5" /> Assign Volunteer
                     </button>
                   )}
@@ -380,55 +538,100 @@ export function CoordinatorDashboard({ user }: { user: AuthUser }) {
 
       {tab === "inventory" && (
         <div className="space-y-6">
-          <form onSubmit={handleCreateInventory} className="grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:grid-cols-5">
-            <input value={whId} onChange={(e) => setWhId(e.target.value)} placeholder="WH ID" required className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
-            <input value={whName} onChange={(e) => setWhName(e.target.value)} placeholder="Warehouse Name" required className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
-            <select value={invCat} onChange={(e) => setInvCat(e.target.value as AssistanceCategory)} className="rounded-lg border border-slate-300 px-3 py-2 text-sm">
+          <form onSubmit={handleCreateInventory} className={`${cardCls} grid grid-cols-1 gap-3 sm:grid-cols-5`}>
+            <input value={whId} onChange={(e) => setWhId(e.target.value)} placeholder="WH ID" required className={inputCls} />
+            <input value={whName} onChange={(e) => setWhName(e.target.value)} placeholder="Warehouse Name" required className={inputCls} />
+            <select value={invCat} onChange={(e) => setInvCat(e.target.value as AssistanceCategory)} className={inputCls}>
               <option value="BLANKETS">Blankets</option>
               <option value="WARM_CLOTHES">Warm Clothes</option>
               <option value="FOOD">Food</option>
               <option value="TEMPORARY_SHELTER">Temporary Shelter</option>
               <option value="OTHER">Other</option>
             </select>
-            <input type="number" min={0} value={initQty} onChange={(e) => setInitQty(Number(e.target.value))} className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
-            <button type="submit" className="rounded-lg bg-sky-700 px-3 py-2 text-sm font-semibold text-white hover:bg-sky-800">Add Stock SKU</button>
+            <input type="number" min={0} value={initQty} onChange={(e) => setInitQty(Number(e.target.value))} className={inputCls} />
+            <button type="submit" className="rounded-xl bg-sky-700 px-3 py-2 text-xs font-bold uppercase tracking-wider text-white hover:bg-sky-800">
+              Add Stock SKU
+            </button>
           </form>
 
           <div className="space-y-3">
-            {inventory.map((inv) => (
-              <div key={inv.inventory_id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Boxes className="h-4 w-4 text-sky-700" />
-                    <strong>{inv.warehouse_name}</strong> ({inv.category})
-                    {inv.low_stock_alert && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">Low Stock</span>}
+            {inventory.map((inv) => {
+              const tot = Math.max(1, inv.qty_total);
+              return (
+                <div key={inv.inventory_id} className={cardCls}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 dark:text-white">
+                      <Boxes className="h-4 w-4 text-sky-600 dark:text-sky-400" />
+                      <strong>{inv.warehouse_name}</strong> ({inv.category})
+                      {inv.low_stock_alert && (
+                        <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-800 dark:bg-amber-950 dark:text-amber-300">
+                          Low Stock
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        onClick={() => {
+                          setAdjustDelta(10);
+                          setAdjustReason("");
+                          setAdjustModal(inv);
+                        }}
+                        className="rounded-lg border border-slate-300 px-3 py-1 text-xs font-semibold dark:border-slate-700 dark:text-slate-200"
+                      >
+                        Adjust Stock
+                      </button>
+                      <button
+                        onClick={() => handleViewMovements(inv.inventory_id)}
+                        className="rounded-lg bg-slate-800 px-3 py-1 text-xs font-semibold text-white dark:bg-slate-700"
+                      >
+                        Movement Ledger
+                      </button>
+                    </div>
                   </div>
-                  <div className="flex gap-2">
-                    <button onClick={() => handleAdjustStock(inv.inventory_id)} className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-medium">Adjust Stock</button>
-                    <button onClick={() => handleViewMovements(inv.inventory_id)} className="rounded-lg bg-slate-800 px-2.5 py-1 text-xs font-medium text-white">Movement Ledger</button>
+
+                  {/* Visual 6-bucket stacked bar */}
+                  <div className="mt-3 flex h-2.5 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                    <div style={{ width: `${(inv.qty_available / tot) * 100}%` }} className="bg-emerald-500" title="Available" />
+                    <div style={{ width: `${(inv.qty_allocated / tot) * 100}%` }} className="bg-sky-500" title="Allocated" />
+                    <div style={{ width: `${(inv.qty_picked_up / tot) * 100}%` }} className="bg-indigo-500" title="Picked Up" />
+                    <div style={{ width: `${(inv.qty_in_transit / tot) * 100}%` }} className="bg-violet-500" title="In Transit" />
+                    <div style={{ width: `${(inv.qty_delivered / tot) * 100}%` }} className="bg-teal-500" title="Delivered" />
+                    <div style={{ width: `${(inv.qty_return_pending / tot) * 100}%` }} className="bg-amber-500" title="Return Pending" />
+                  </div>
+
+                  <div className="mt-3 grid grid-cols-3 gap-2 text-center text-xs sm:grid-cols-7">
+                    {[
+                      ["Available", inv.qty_available],
+                      ["Allocated", inv.qty_allocated],
+                      ["Picked Up", inv.qty_picked_up],
+                      ["In Transit", inv.qty_in_transit],
+                      ["Delivered", inv.qty_delivered],
+                      ["Return Pend", inv.qty_return_pending],
+                      ["Total", inv.qty_total],
+                    ].map(([lbl, val]) => (
+                      <div key={String(lbl)} className="rounded-lg bg-slate-50 p-2 dark:bg-slate-800/70">
+                        <div className="text-slate-500 dark:text-slate-400">{lbl}</div>
+                        <div className="font-bold text-slate-900 dark:text-white">{val}</div>
+                      </div>
+                    ))}
                   </div>
                 </div>
-                <div className="mt-3 grid grid-cols-3 gap-2 text-center text-xs sm:grid-cols-7">
-                  <div className="rounded bg-emerald-50 p-2"><div className="text-slate-500">Available</div><div className="font-bold">{inv.qty_available}</div></div>
-                  <div className="rounded bg-sky-50 p-2"><div className="text-slate-500">Allocated</div><div className="font-bold">{inv.qty_allocated}</div></div>
-                  <div className="rounded bg-indigo-50 p-2"><div className="text-slate-500">Picked Up</div><div className="font-bold">{inv.qty_picked_up}</div></div>
-                  <div className="rounded bg-violet-50 p-2"><div className="text-slate-500">In Transit</div><div className="font-bold">{inv.qty_in_transit}</div></div>
-                  <div className="rounded bg-teal-50 p-2"><div className="text-slate-500">Delivered</div><div className="font-bold">{inv.qty_delivered}</div></div>
-                  <div className="rounded bg-amber-50 p-2"><div className="text-slate-500">Return Pend</div><div className="font-bold">{inv.qty_return_pending}</div></div>
-                  <div className="rounded bg-slate-100 p-2"><div className="text-slate-500">Total</div><div className="font-bold">{inv.qty_total}</div></div>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           {selectedInvId && (
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-              <h3 className="font-bold text-slate-900">Immutable Movement Ledger — {selectedInvId}</h3>
+            <div className={cardCls}>
+              <h3 className="font-bold text-slate-900 dark:text-white">Immutable Movement Ledger — {selectedInvId}</h3>
               <div className="mt-3 space-y-1.5 text-xs">
                 {movements.map((m) => (
-                  <div key={m.operation_id} className="flex flex-wrap justify-between rounded bg-slate-50 px-3 py-2">
-                    <span><strong>{m.movement_type}</strong> ({m.quantity}) — {m.reason}</span>
-                    <span className="text-slate-500">{m.actor_id} · {m.timestamp}</span>
+                  <div key={m.operation_id} className="flex flex-wrap justify-between rounded-lg bg-slate-50 px-3 py-2 dark:bg-slate-800/60 dark:text-slate-200">
+                    <span>
+                      <strong>{m.movement_type}</strong> ({m.quantity}) — {m.reason}
+                    </span>
+                    <span className="text-slate-500 dark:text-slate-400">
+                      {m.actor_id} · {m.timestamp}
+                    </span>
                   </div>
                 ))}
               </div>
@@ -439,60 +642,69 @@ export function CoordinatorDashboard({ user }: { user: AuthUser }) {
 
       {tab === "deliveries" && (
         <div className="space-y-6">
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <h2 className="text-lg font-bold text-slate-900">Pending Shelter Demand Changes</h2>
+          <div className={cardCls}>
+            <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">Shelter Demand Changes</h2>
             <div className="mt-3 space-y-2">
-              {demandChanges.map((dc) => (
-                <div key={dc.demand_change_id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 p-3 text-sm">
-                  <div>
-                    <strong>{dc.demand_change_id}</strong> ({dc.delivery_id} / {dc.request_id}): {dc.previous_required_qty} → {dc.new_required_qty} · {dc.status}
-                    <div className="text-xs text-slate-600">{dc.reason}</div>
-                  </div>
-                  {dc.status === "PENDING_APPROVAL" && (
-                    <div className="flex gap-2">
-                      <button
-                        onClick={() => api.approveDemandChange(user.idToken, dc.demand_change_id, "APPROVE", "RETURN_REQUIRED").then(refreshAll)}
-                        className="rounded-lg bg-emerald-600 px-3 py-1 text-xs font-semibold text-white"
-                      >
-                        Approve (Return Excess)
-                      </button>
-                      <button
-                        onClick={() => api.approveDemandChange(user.idToken, dc.demand_change_id, "REJECT").then(refreshAll)}
-                        className="rounded-lg bg-rose-600 px-3 py-1 text-xs font-semibold text-white"
-                      >
-                        Reject
-                      </button>
+              {demandChanges.length === 0 ? (
+                <p className="text-sm text-slate-500 dark:text-slate-400">No demand changes reported yet.</p>
+              ) : (
+                demandChanges.map((dc) => (
+                  <div key={dc.demand_change_id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 p-3.5 text-sm dark:border-slate-700">
+                    <div className="dark:text-slate-200">
+                      <strong>{dc.demand_change_id}</strong> ({dc.delivery_id} / {dc.request_id}):{" "}
+                      {dc.previous_required_qty} → {dc.new_required_qty} · {dc.status}
+                      <div className="text-xs text-slate-500 dark:text-slate-400">{dc.reason}</div>
                     </div>
-                  )}
-                </div>
-              ))}
+                    {dc.status === "PENDING_APPROVAL" && (
+                      <div className="flex gap-2">
+                        <button
+                          onClick={() => api.approveDemandChange(user.idToken, dc.demand_change_id, "APPROVE", "RETURN_REQUIRED").then(refreshAll)}
+                          className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white"
+                        >
+                          Approve (Return Excess)
+                        </button>
+                        <button
+                          onClick={() => api.approveDemandChange(user.idToken, dc.demand_change_id, "REJECT").then(refreshAll)}
+                          className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-bold text-white"
+                        >
+                          Reject
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
             </div>
           </div>
 
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <h2 className="text-lg font-bold text-slate-900">NGO Deliveries & Physical Return Confirmations</h2>
+          <div className={cardCls}>
+            <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">
+              NGO Deliveries & Physical Return Confirmations
+            </h2>
             <div className="mt-3 space-y-2">
               {deliveries.map((d) => (
-                <div key={d.delivery_id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 p-3 text-sm">
-                  <div>
-                    <strong>{d.delivery_id}</strong> ({d.request_id}) — {d.quantity} {d.category} · Volunteer: {d.volunteer_id} · <strong>{d.status}</strong> · Recipient: {d.recipient_confirmation_status}
+                <div key={d.delivery_id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 p-3.5 text-sm dark:border-slate-700">
+                  <div className="dark:text-slate-200">
+                    <strong>{d.delivery_id}</strong> ({d.request_id}) — {d.quantity} {d.category} · Volunteer:{" "}
+                    {d.volunteer_id} · <strong>{d.status}</strong> · Recipient: {d.recipient_confirmation_status}
                   </div>
                   <div className="flex gap-2">
                     {d.status === "RETURN_PENDING" && (
                       <button
-                        onClick={() => api.returnDelivery(user.idToken, d.delivery_id, "CONFIRM_RECEIPT", "Physically verified at warehouse").then(refreshAll)}
-                        className="rounded-lg bg-emerald-600 px-3 py-1 text-xs font-semibold text-white"
+                        onClick={() =>
+                          api
+                            .returnDelivery(user.idToken, d.delivery_id, "CONFIRM_RECEIPT", "Physically verified at warehouse")
+                            .then(refreshAll)
+                        }
+                        className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white"
                       >
                         Confirm Physical Return
                       </button>
                     )}
                     {["PICKED_UP", "OUT_FOR_DELIVERY", "RETURN_PENDING", "TRANSFER_PENDING"].includes(d.status) && (
                       <button
-                        onClick={() => {
-                          const targetReq = window.prompt("Target Approved Request ID (e.g. WR-102):");
-                          if (targetReq) api.transferDelivery(user.idToken, d.delivery_id, targetReq.trim()).then(refreshAll);
-                        }}
-                        className="rounded-lg bg-indigo-600 px-3 py-1 text-xs font-semibold text-white"
+                        onClick={() => setTransferModal(d)}
+                        className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white"
                       >
                         Transfer Stock
                       </button>
@@ -504,6 +716,116 @@ export function CoordinatorDashboard({ user }: { user: AuthUser }) {
           </div>
         </div>
       )}
+
+      {/* Clean Modals */}
+      <Modal
+        open={Boolean(reviewModal)}
+        title={`Review Request ${reviewModal?.reqId || ""}`}
+        subtitle={`Action: ${reviewModal?.decision.replace("_", " ")}`}
+        onClose={() => setReviewModal(null)}
+      >
+        <form onSubmit={submitReviewModal} className="space-y-3">
+          {reviewModal?.decision === "ADJUST_PRIORITY" && (
+            <select value={reviewPriority} onChange={(e) => setReviewPriority(e.target.value as UrgencyLevel)} className={inputCls}>
+              <option value="LOW">LOW</option>
+              <option value="MEDIUM">MEDIUM</option>
+              <option value="HIGH">HIGH</option>
+              <option value="CRITICAL">CRITICAL</option>
+            </select>
+          )}
+          <textarea
+            rows={3}
+            required
+            placeholder="Enter reason / audit note..."
+            value={reviewReason}
+            onChange={(e) => setReviewReason(e.target.value)}
+            className={inputCls}
+          />
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setReviewModal(null)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold dark:border-slate-700 dark:text-slate-300">
+              Cancel
+            </button>
+            <button type="submit" className="rounded-lg bg-sky-700 px-4 py-1.5 text-xs font-bold text-white">
+              Submit Decision
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(overrideModal)}
+        title="Override Recommended Quantity"
+        subtitle={overrideModal ? `${overrideModal.warehouse_name} (Available: ${overrideModal.available_qty})` : ""}
+        onClose={() => setOverrideModal(null)}
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (overrideModal) handleReserve(overrideModal, true, overrideQty, overrideReason);
+          }}
+          className="space-y-3"
+        >
+          <input type="number" min={1} required value={overrideQty} onChange={(e) => setOverrideQty(Number(e.target.value))} className={inputCls} />
+          <textarea rows={2} required placeholder="Override reason (required for audit)..." value={overrideReason} onChange={(e) => setOverrideReason(e.target.value)} className={inputCls} />
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setOverrideModal(null)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold dark:border-slate-700 dark:text-slate-300">Cancel</button>
+            <button type="submit" className="rounded-lg bg-emerald-600 px-4 py-1.5 text-xs font-bold text-white">Reserve Override</button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(assignModal)}
+        title={`Assign Volunteer — ${assignModal?.allocation_id || ""}`}
+        subtitle="Select an active NGO volunteer for dispatch."
+        onClose={() => setAssignModal(null)}
+      >
+        <form onSubmit={submitAssignVolunteer} className="space-y-3">
+          <select value={assignVolId} onChange={(e) => setAssignVolId(e.target.value)} required className={inputCls}>
+            {volunteers.map((v) => (
+              <option key={v.user_id} value={v.user_id}>
+                {v.name} ({v.user_id}) — Active: {v.active_deliveries_count}/{v.max_concurrent_deliveries}
+              </option>
+            ))}
+          </select>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setAssignModal(null)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold dark:border-slate-700 dark:text-slate-300">Cancel</button>
+            <button type="submit" className="rounded-lg bg-sky-700 px-4 py-1.5 text-xs font-bold text-white">Assign & Dispatch</button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(adjustModal)}
+        title={`Adjust Stock — ${adjustModal?.warehouse_name || ""}`}
+        subtitle="Every stock change is permanently recorded in the movement ledger."
+        onClose={() => setAdjustModal(null)}
+      >
+        <form onSubmit={submitAdjustStock} className="space-y-3">
+          <input type="number" required value={adjustDelta} onChange={(e) => setAdjustDelta(Number(e.target.value))} placeholder="Delta (e.g. 20 or -5)" className={inputCls} />
+          <input type="text" required value={adjustReason} onChange={(e) => setAdjustReason(e.target.value)} placeholder="Reason (e.g. Donor intake)" className={inputCls} />
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setAdjustModal(null)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold dark:border-slate-700 dark:text-slate-300">Cancel</button>
+            <button type="submit" className="rounded-lg bg-sky-700 px-4 py-1.5 text-xs font-bold text-white">Apply Adjustment</button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(transferModal)}
+        title={`Transfer Stock — ${transferModal?.delivery_id || ""}`}
+        subtitle="Move volunteer-held stock directly to another approved request without double-counting."
+        onClose={() => setTransferModal(null)}
+      >
+        <form onSubmit={submitTransfer} className="space-y-3">
+          <input type="text" required value={transferTargetReq} onChange={(e) => setTransferTargetReq(e.target.value)} placeholder="Target Request ID (e.g. WR-102)" className={`${inputCls} uppercase`} />
+          <input type="text" value={transferReason} onChange={(e) => setTransferReason(e.target.value)} placeholder="Transfer reason" className={inputCls} />
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setTransferModal(null)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold dark:border-slate-700 dark:text-slate-300">Cancel</button>
+            <button type="submit" className="rounded-lg bg-indigo-600 px-4 py-1.5 text-xs font-bold text-white">Execute Transfer</button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }
