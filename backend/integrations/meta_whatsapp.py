@@ -273,11 +273,43 @@ def _list_volunteer_tasks_summary(volunteer_id: str) -> list[dict[str, Any]]:
     ]
 
 
+def _format_whatsapp_reply(result: dict[str, Any]) -> str:
+    """Format a concise human-readable WhatsApp message for a processed webhook command."""
+    outcome = result.get("outcome", "")
+    if outcome == "TASKS_LISTED":
+        tasks = result.get("tasks") or []
+        if not tasks:
+            return "WinterConnect: You have no active deliveries assigned right now."
+        lines = ["WinterConnect Assigned Deliveries:"]
+        for t in tasks[:10]:
+            lines.append(
+                f"- {t['delivery_id']} ({t['status']}): {t['quantity']} units -> {t.get('dropoff_location') or 'Shelter'}"
+            )
+        return "\n".join(lines)
+    if outcome == "DETAILS_FETCHED":
+        d = result.get("delivery") or {}
+        return (
+            f"Delivery {d.get('delivery_id')}: {d.get('quantity')} {d.get('category')} "
+            f"[{d.get('status')}]\nDrop-off: {d.get('dropoff_location')}\n"
+            f"Pickup: {d.get('pickup_instructions')}"
+        )
+    if outcome == "STATUS_UPDATED":
+        d = (result.get("delivery") or {}).get("delivery") or result.get("delivery") or {}
+        return f"Delivery {d.get('delivery_id')} updated to {d.get('status')}."
+    if outcome == "MENU_SENT":
+        menu = result.get("menu") or []
+        return "WinterConnect Volunteer Menu:\n" + "\n".join(menu)
+    if result.get("error"):
+        return f"WinterConnect: {result['error']}"
+    return str(result.get("reply") or "WinterConnect command processed.")
+
+
 def handle_meta_webhook(
     raw_body: str,
     headers: dict[str, Any],
     *,
     status_updater: Callable[[str, str, Actor], dict[str, Any]] | None = None,
+    http_post: Callable[[str, dict[str, str], dict[str, Any]], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Verify signature, deduplicate webhook events, authenticate volunteer, and route menu commands."""
     verify_meta_signature(raw_body, headers)
@@ -304,113 +336,93 @@ def handle_meta_webhook(
                 volunteer = _lookup_verified_volunteer(sender)
                 if not volunteer:
                     log_event("WARNING", "whatsapp_unregistered_sender_blocked", message_id=msg_id)
-                    processed.append(
-                        {
-                            "message_id": msg_id,
-                            "outcome": "UNREGISTERED_REJECTED",
-                            "reply": "Your number is not registered or verified on WinterConnect.",
-                        }
+                    result: dict[str, Any] = {
+                        "message_id": msg_id,
+                        "outcome": "UNREGISTERED_REJECTED",
+                        "reply": "Your number is not registered or verified on WinterConnect.",
+                    }
+                else:
+                    text_body = ((msg.get("text") or {}).get("body") or "").strip()
+                    cmd = text_body.upper()
+                    vol_id = volunteer["user_id"]
+                    vol_actor = Actor(
+                        user_id=vol_id,
+                        email=str(volunteer.get("email", "")),
+                        role="volunteer",
+                        ngo_id=volunteer.get("ngo_id"),
+                        name=str(volunteer.get("name", vol_id)),
+                        active=True,
                     )
-                    continue
 
-                text_body = ((msg.get("text") or {}).get("body") or "").strip()
-                cmd = text_body.upper()
-                vol_id = volunteer["user_id"]
-                vol_actor = Actor(
-                    user_id=vol_id,
-                    email=str(volunteer.get("email", "")),
-                    role="volunteer",
-                    ngo_id=volunteer.get("ngo_id"),
-                    name=str(volunteer.get("name", vol_id)),
-                    active=True,
-                )
-
-                if cmd in {"1", "TASKS", "VIEW ASSIGNED TASKS", "VIEW_TASKS"}:
-                    tasks = _list_volunteer_tasks_summary(vol_id)
-                    processed.append(
-                        {
+                    if cmd in {"1", "TASKS", "VIEW ASSIGNED TASKS", "VIEW_TASKS"}:
+                        tasks = _list_volunteer_tasks_summary(vol_id)
+                        result = {
                             "message_id": msg_id,
                             "outcome": "TASKS_LISTED",
                             "volunteer_id": vol_id,
                             "tasks": tasks,
                         }
-                    )
-                elif cmd.startswith("DETAILS "):
-                    parts = cmd.split()
-                    if len(parts) == 2:
-                        try:
-                            detail = get_delivery_detail(parts[1], actor=vol_actor)
-                            processed.append(
-                                {
+                    elif cmd.startswith("DETAILS "):
+                        parts = cmd.split()
+                        if len(parts) == 2:
+                            try:
+                                detail = get_delivery_detail(parts[1], actor=vol_actor)
+                                result = {
                                     "message_id": msg_id,
                                     "outcome": "DETAILS_FETCHED",
                                     "delivery": detail,
                                 }
-                            )
-                        except AppError as exc:
-                            processed.append(
-                                {
+                            except AppError as exc:
+                                result = {
                                     "message_id": msg_id,
                                     "outcome": "DETAILS_REJECTED",
                                     "error": exc.message,
                                 }
-                            )
-                    else:
-                        processed.append(
-                            {
+                        else:
+                            result = {
                                 "message_id": msg_id,
                                 "outcome": "DETAILS_COMMAND_HELP",
                                 "reply": "Use: DETAILS <DELIVERY_ID>",
                             }
-                        )
-                elif cmd.startswith("STATUS "):
-                    # Format: STATUS <DELIVERY_ID> <NEW_STATUS>
-                    parts = cmd.split()
-                    if len(parts) == 3:
-                        try:
-                            if status_updater is not None:
-                                updated = status_updater(parts[1], parts[2], vol_actor)
-                            else:
-                                updated = transition_delivery_status(
-                                    parts[1],
-                                    {"status": parts[2]},
-                                    actor=vol_actor,
-                                    operation_id=f"WA-{msg_id}",
-                                )
-                            processed.append(
-                                {
+                    elif cmd.startswith("STATUS "):
+                        # Format: STATUS <DELIVERY_ID> <NEW_STATUS>
+                        parts = cmd.split()
+                        if len(parts) == 3:
+                            try:
+                                if status_updater is not None:
+                                    updated = status_updater(parts[1], parts[2], vol_actor)
+                                else:
+                                    updated = transition_delivery_status(
+                                        parts[1],
+                                        {"status": parts[2]},
+                                        actor=vol_actor,
+                                        operation_id=f"WA-{msg_id}",
+                                    )
+                                result = {
                                     "message_id": msg_id,
                                     "outcome": "STATUS_UPDATED",
                                     "delivery": updated,
                                 }
-                            )
-                        except AppError as exc:
-                            processed.append(
-                                {
+                            except AppError as exc:
+                                result = {
                                     "message_id": msg_id,
                                     "outcome": "STATUS_UPDATE_REJECTED",
                                     "error": exc.message,
                                 }
-                            )
-                    else:
-                        processed.append(
-                            {
+                        else:
+                            result = {
                                 "message_id": msg_id,
                                 "outcome": "STATUS_COMMAND_HELP",
                                 "reply": "Use: STATUS <DELIVERY_ID> <PICKED_UP|OUT_FOR_DELIVERY|DELIVERED>",
                             }
-                        )
-                elif cmd in {"4", "AI", "ASSISTANT", "CONTACT AI ASSISTANT"}:
-                    processed.append(
-                        {
+                    elif cmd in {"4", "AI", "ASSISTANT", "CONTACT AI ASSISTANT"}:
+                        result = {
                             "message_id": msg_id,
                             "outcome": "AI_ASSISTANT_INFO",
                             "reply": "Use the WinterConnect app to request an AI phone assistant call on your verified number.",
                         }
-                    )
-                else:
-                    processed.append(
-                        {
+                    else:
+                        result = {
                             "message_id": msg_id,
                             "outcome": "MENU_SENT",
                             "volunteer_id": vol_id,
@@ -421,6 +433,17 @@ def handle_meta_webhook(
                                 "4. Contact AI Assistant",
                             ],
                         }
-                    )
+
+                reply_text = _format_whatsapp_reply(result)
+                result["reply_text"] = reply_text
+                try:
+                    target_e164 = _normalize_e164(sender)
+                    delivery = send_whatsapp_text(target_e164, reply_text, http_post=http_post)
+                    result["reply_delivery_mode"] = delivery["mode"]
+                except (ValidationError, ExternalServiceError) as exc:
+                    log_event("WARNING", "whatsapp_reply_send_failed", message_id=msg_id, error=str(exc))
+                    result["reply_delivery_mode"] = "FAILED"
+
+                processed.append(result)
 
     return {"processed": processed, "count": len(processed)}

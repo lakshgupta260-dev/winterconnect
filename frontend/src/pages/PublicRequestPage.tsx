@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { AlertCircle, CheckCircle2, HeartHandshake, Upload } from "lucide-react";
+import { AlertCircle, CheckCircle2, HeartHandshake, MapPin, Upload } from "lucide-react";
 import { api } from "../services/api";
 import { useAuth } from "../hooks/useAuth";
 import type {
@@ -15,6 +15,8 @@ export function PublicRequestPage() {
   const [contactNumber, setContactNumber] = useState("");
   const [locationText, setLocationText] = useState("");
   const [landmark, setLandmark] = useState("");
+  const [latInput, setLatInput] = useState("");
+  const [lngInput, setLngInput] = useState("");
   const [category, setCategory] = useState<AssistanceCategory>("BLANKETS");
   const [requiredQty, setRequiredQty] = useState(10);
   const [peopleAffected, setPeopleAffected] = useState(10);
@@ -45,11 +47,18 @@ export function PublicRequestPage() {
         imageKeys.push(s3_key);
       }
 
+      const parsedLat = latInput.trim() ? Number(latInput.trim()) : null;
+      const parsedLng = lngInput.trim() ? Number(lngInput.trim()) : null;
+      if ((parsedLat === null) !== (parsedLng === null)) {
+        throw new Error("Please provide both Latitude and Longitude, or leave both blank.");
+      }
+
       const payload = {
         requester_name: requesterName.trim() || null,
         contact_number: contactNumber.trim() || null,
         location_text: locationText.trim(),
         landmark: landmark.trim() || null,
+        ...(parsedLat !== null && parsedLng !== null ? { lat: parsedLat, lng: parsedLng } : {}),
         category,
         required_qty: Number(requiredQty),
         people_affected: Number(peopleAffected),
@@ -119,6 +128,8 @@ export function PublicRequestPage() {
             setDescription("");
             setLocationText("");
             setLandmark("");
+            setLatInput("");
+            setLngInput("");
             setFile(null);
           }}
           className="mt-6 rounded-xl bg-sky-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-sky-800"
@@ -203,6 +214,52 @@ export function PublicRequestPage() {
               placeholder="Near metro gate, bridge, etc."
               className={inputCls}
             />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div>
+            <label className={labelCls}>Latitude (Optional)</label>
+            <input
+              type="number"
+              step="any"
+              value={latInput}
+              onChange={(e) => setLatInput(e.target.value)}
+              placeholder="e.g. 28.6619"
+              className={inputCls}
+            />
+          </div>
+          <div>
+            <label className={labelCls}>Longitude (Optional)</label>
+            <input
+              type="number"
+              step="any"
+              value={lngInput}
+              onChange={(e) => setLngInput(e.target.value)}
+              placeholder="e.g. 77.2465"
+              className={inputCls}
+            />
+          </div>
+          <div className="flex items-end">
+            <button
+              type="button"
+              onClick={() => {
+                if (!navigator.geolocation) {
+                  setError("Browser geolocation is unavailable.");
+                  return;
+                }
+                navigator.geolocation.getCurrentPosition(
+                  (pos) => {
+                    setLatInput(pos.coords.latitude.toFixed(6));
+                    setLngInput(pos.coords.longitude.toFixed(6));
+                  },
+                  () => setError("Unable to read GPS location; enter coordinates manually or leave blank.")
+                );
+              }}
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-300 px-3 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+            >
+              <MapPin className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" /> Use Current GPS
+            </button>
           </div>
         </div>
 

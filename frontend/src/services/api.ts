@@ -14,6 +14,7 @@ import type {
   PlatformUser,
   PublicTrackingResponse,
   ReliefRequest,
+  RequestDetailResponse,
   VolunteerSummary,
 } from "../types/api";
 
@@ -103,14 +104,19 @@ export const api = {
       `/requests/${encodeURIComponent(requestId.trim().toUpperCase())}/tracking?code=${encodeURIComponent(code.trim().toUpperCase())}`
     );
   },
-  confirmReceiptByCode(deliveryId: string, confirmationCode: string, confirmedByName?: string) {
+  confirmReceiptByCode(
+    deliveryId: string,
+    confirmationCode: string,
+    confirmedByName?: string,
+    method: "CONFIRMATION_CODE" | "VERIFICATION_LINK" = "CONFIRMATION_CODE"
+  ) {
     return requestJson<{ recipient_confirmation_status: string }>(
       `/deliveries/${encodeURIComponent(deliveryId)}/confirm-receipt`,
       {
         method: "POST",
         idempotent: true,
         body: {
-          method: "CONFIRMATION_CODE",
+          method,
           confirmation_code: confirmationCode,
           confirmed_by_name: confirmedByName || undefined,
         },
@@ -122,6 +128,15 @@ export const api = {
   listRequests(token: string, status?: string) {
     const q = status ? `?status=${encodeURIComponent(status)}` : "";
     return requestJson<{ items: ReliefRequest[]; count: number }>(`/requests${q}`, { token });
+  },
+  getRequestDetail(token: string, requestId: string) {
+    return requestJson<RequestDetailResponse>(`/requests/${encodeURIComponent(requestId)}`, { token });
+  },
+  reanalyseRequest(token: string, requestId: string) {
+    return requestJson<{ request_id: string; status: string; ai_analysis: ReliefRequest["ai_analysis"] }>(
+      `/requests/${encodeURIComponent(requestId)}/analyse`,
+      { method: "POST", token }
+    );
   },
   reviewRequest(token: string, requestId: string, body: Record<string, unknown>) {
     return requestJson<{ request: ReliefRequest }>(`/requests/${encodeURIComponent(requestId)}/status`, {
@@ -304,7 +319,8 @@ export const api = {
   registerNgo(token: string, body: Record<string, unknown>) {
     return requestJson<NgoRecord>("/admin/ngos", { method: "POST", token, body });
   },
-  listAuditLogs(token: string) {
-    return requestJson<{ date: string; items: AuditLogRecord[]; count: number }>("/admin/audit-logs", { token });
+  listAuditLogs(token: string, date?: string) {
+    const q = date ? `?date=${encodeURIComponent(date)}` : "";
+    return requestJson<{ date: string; items: AuditLogRecord[]; count: number }>(`/admin/audit-logs${q}`, { token });
   },
 };

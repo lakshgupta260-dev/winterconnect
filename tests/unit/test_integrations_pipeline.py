@@ -16,6 +16,7 @@ from integrations.handler import (
     meta_webhook_handler,
     vapi_call_handler,
 )
+from integrations.meta_whatsapp import handle_meta_webhook
 from integrations.vapi import initiate_vapi_call
 from relief_requests.handler import create_request_handler
 from shared.auth import Actor
@@ -166,6 +167,38 @@ def test_whatsapp_otp_verification_and_signed_webhook_flow(aws_mock, monkeypatch
         {"httpMethod": "POST", "headers": {"X-Hub-Signature-256": unreg_sig}, "body": unreg_payload}
     )
     assert json.loads(unreg_resp["body"])["processed"][0]["outcome"] == "UNREGISTERED_REJECTED"
+
+    # 7. When live Meta credentials are set, webhook sends formatted outbound WhatsApp reply
+    monkeypatch.setenv("META_ACCESS_TOKEN", "live_meta_token")
+    monkeypatch.setenv("META_PHONE_NUMBER_ID", "123456789")
+    sent_messages = []
+    menu_payload = json.dumps(
+        {
+            "entry": [
+                {
+                    "changes": [
+                        {
+                            "value": {
+                                "messages": [
+                                    {"id": "wamid.3", "from": "919876543210", "text": {"body": "TASKS"}}
+                                ]
+                            }
+                        }
+                    ]
+                }
+            ]
+        }
+    )
+    menu_sig = _sign_meta("test_meta_app_secret", menu_payload)
+    live_res = handle_meta_webhook(
+        menu_payload,
+        {"X-Hub-Signature-256": menu_sig},
+        http_post=lambda url, hdrs, body: sent_messages.append((url, body)) or {"messages": [{"id": "out.1"}]},
+    )
+    assert live_res["processed"][0]["reply_delivery_mode"] == "LIVE"
+    assert len(sent_messages) == 1
+    assert sent_messages[0][1]["to"] == "919876543210"
+    assert "DL-10" in sent_messages[0][1]["text"]["body"]
 
 
 def test_vapi_outbound_call_validation_and_readonly_assistant(aws_mock, monkeypatch):

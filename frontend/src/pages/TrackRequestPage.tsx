@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { AlertCircle, CheckCircle2, PackageCheck, Search } from "lucide-react";
 import { Modal } from "../components/Modal";
 import { api } from "../services/api";
@@ -42,8 +42,33 @@ export function TrackRequestPage() {
 
   const [confirmDeliveryId, setConfirmDeliveryId] = useState<string | null>(null);
   const [confirmCode, setConfirmCode] = useState("");
+  const [confirmMethod, setConfirmMethod] = useState<"CONFIRMATION_CODE" | "VERIFICATION_LINK">("CONFIRMATION_CODE");
   const [confirmedByName, setConfirmedByName] = useState("");
   const [confirmMsg, setConfirmMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const idParam = params.get("id")?.trim().toUpperCase();
+    const codeParam = params.get("code")?.trim().toUpperCase();
+    const deliveryParam = params.get("delivery")?.trim().toUpperCase();
+    const confirmCodeParam = params.get("confirm_code")?.trim().toUpperCase();
+
+    if (idParam && codeParam) {
+      setRequestId(idParam);
+      setTrackingCode(codeParam);
+      setLoading(true);
+      api
+        .trackRequest(idParam, codeParam)
+        .then((res) => setTracking(res))
+        .catch((err) => setError(err instanceof Error ? err.message : "Could not look up request."))
+        .finally(() => setLoading(false));
+    }
+    if (deliveryParam) {
+      setConfirmDeliveryId(deliveryParam);
+      setConfirmMethod("VERIFICATION_LINK");
+      if (confirmCodeParam) setConfirmCode(confirmCodeParam);
+    }
+  }, []);
 
   async function handleLookup(e: React.FormEvent) {
     e.preventDefault();
@@ -66,10 +91,11 @@ export function TrackRequestPage() {
     if (!confirmDeliveryId) return;
     setError(null);
     try {
-      await api.confirmReceiptByCode(confirmDeliveryId, confirmCode, confirmedByName);
+      await api.confirmReceiptByCode(confirmDeliveryId, confirmCode, confirmedByName, confirmMethod);
       setConfirmMsg(`Receipt confirmed for delivery ${confirmDeliveryId}.`);
       setConfirmDeliveryId(null);
       setConfirmCode("");
+      setConfirmMethod("CONFIRMATION_CODE");
       setConfirmedByName("");
       const refreshed = await api.trackRequest(requestId, trackingCode);
       setTracking(refreshed);

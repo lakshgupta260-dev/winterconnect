@@ -26,6 +26,9 @@ export function VolunteerDashboard({ user }: { user: AuthUser }) {
   const [failModal, setFailModal] = useState<DeliveryRecord | null>(null);
   const [failReason, setFailReason] = useState("");
 
+  const [returnModal, setReturnModal] = useState<DeliveryRecord | null>(null);
+  const [returnReason, setReturnReason] = useState("");
+
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
@@ -89,6 +92,21 @@ export function VolunteerDashboard({ user }: { user: AuthUser }) {
       await loadDeliveries();
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Confirmation failed.");
+    }
+  }
+
+  async function submitInitiateReturn(e: React.FormEvent) {
+    e.preventDefault();
+    if (!returnModal) return;
+    setErr(null);
+    try {
+      await api.returnDelivery(user.idToken, returnModal.delivery_id, "INITIATE", returnReason);
+      setMsg(`Return initiated for ${returnModal.delivery_id} (awaiting warehouse physical verification).`);
+      setReturnModal(null);
+      setReturnReason("");
+      await loadDeliveries();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Failed to initiate return.");
     }
   }
 
@@ -242,6 +260,17 @@ export function VolunteerDashboard({ user }: { user: AuthUser }) {
                         Report Demand Change
                       </button>
                     )}
+                    {["PICKED_UP", "OUT_FOR_DELIVERY"].includes(d.status) && (
+                      <button
+                        onClick={() => {
+                          setReturnReason("");
+                          setReturnModal(d);
+                        }}
+                        className="rounded-lg border border-amber-300 px-3 py-1.5 text-xs font-semibold text-amber-800 dark:border-amber-800 dark:text-amber-300"
+                      >
+                        Initiate Return
+                      </button>
+                    )}
                   </div>
                 </div>
               ))
@@ -341,6 +370,21 @@ export function VolunteerDashboard({ user }: { user: AuthUser }) {
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setFailModal(null)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold dark:border-slate-700 dark:text-slate-300">Cancel</button>
             <button type="submit" className="rounded-lg bg-rose-600 px-4 py-1.5 text-xs font-bold text-white">Mark Delivery Failed</button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(returnModal)}
+        title={`Initiate Stock Return — ${returnModal?.delivery_id || ""}`}
+        subtitle="Moves stock to Return Pending until the NGO coordinator confirms physical receipt at the warehouse."
+        onClose={() => setReturnModal(null)}
+      >
+        <form onSubmit={submitInitiateReturn} className="space-y-3">
+          <textarea rows={2} required value={returnReason} onChange={(e) => setReturnReason(e.target.value)} placeholder="Reason for returning stock..." className={inputCls} />
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setReturnModal(null)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold dark:border-slate-700 dark:text-slate-300">Cancel</button>
+            <button type="submit" className="rounded-lg bg-amber-600 px-4 py-1.5 text-xs font-bold text-white">Initiate Return</button>
           </div>
         </form>
       </Modal>

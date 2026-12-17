@@ -229,6 +229,26 @@ export interface DemandChangeRecord {
   created_at: string;
 }
 
+export interface RequestAuditEntry {
+  SK: string;
+  decision: string;
+  reviewer_id: string;
+  reviewer_name?: string;
+  reviewer_role?: string;
+  reason?: string | null;
+  previous_status: string;
+  new_status: string;
+  previous_priority: string;
+  new_priority: string;
+  timestamp: string;
+}
+
+export interface RequestDetailResponse {
+  request: ReliefRequest;
+  duplicate_candidates: DuplicateCandidate[];
+  audit_history: RequestAuditEntry[];
+}
+
 export interface PlatformUser {
   user_id: string;
   email: string;
@@ -238,6 +258,7 @@ export interface PlatformUser {
   active: boolean;
   availability?: string;
   whatsapp_verified?: boolean;
+  cognito_provisioned?: boolean;
   active_deliveries_count?: number;
 }
 

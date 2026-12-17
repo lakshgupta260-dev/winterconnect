@@ -104,22 +104,26 @@ def provision_user(
         raise ConflictError(f"User '{user_id}' already exists.")
 
     cognito_provisioned = False
-    if payload.get("provision_cognito") is True:
-        pool_id = os.environ.get("COGNITO_USER_POOL_ID", "")
-        if pool_id:
-            client = cognito_client or boto3.client("cognito-idp", region_name=settings.aws_region)
-            attrs = [{"Name": "email", "Value": email}, {"Name": "name", "Value": name}]
-            if ngo_id:
-                attrs.append({"Name": "custom:ngo_id", "Value": ngo_id})
-            resp = client.admin_create_user(UserPoolId=pool_id, Username=email, UserAttributes=attrs)
-            cognito_sub = next(
-                (a["Value"] for a in resp.get("User", {}).get("Attributes", []) if a["Name"] == "sub"),
-                None,
-            )
-            if cognito_sub:
-                user_id = cognito_sub
-            client.admin_add_user_to_group(UserPoolId=pool_id, Username=email, GroupName=role)
-            cognito_provisioned = True
+    pool_id = os.environ.get("COGNITO_USER_POOL_ID", "").strip()
+    should_provision_cognito = (
+        payload.get("provision_cognito") is True
+        if "provision_cognito" in payload
+        else bool(pool_id)
+    )
+    if should_provision_cognito and pool_id:
+        client = cognito_client or boto3.client("cognito-idp", region_name=settings.aws_region)
+        attrs = [{"Name": "email", "Value": email}, {"Name": "name", "Value": name}]
+        if ngo_id:
+            attrs.append({"Name": "custom:ngo_id", "Value": ngo_id})
+        resp = client.admin_create_user(UserPoolId=pool_id, Username=email, UserAttributes=attrs)
+        cognito_sub = next(
+            (a["Value"] for a in resp.get("User", {}).get("Attributes", []) if a["Name"] == "sub"),
+            None,
+        )
+        if cognito_sub:
+            user_id = cognito_sub
+        client.admin_add_user_to_group(UserPoolId=pool_id, Username=email, GroupName=role)
+        cognito_provisioned = True
 
     now = utc_now_iso()
     item: dict[str, Any] = {

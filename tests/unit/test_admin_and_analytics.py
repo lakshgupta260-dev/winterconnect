@@ -16,10 +16,12 @@ from admin.handler import (
     list_users_handler,
     update_user_handler,
 )
+from admin.service import provision_user
 from allocation.handler import create_allocation_handler
 from deliveries.handler import assign_volunteer_handler, confirm_receipt_handler, transition_delivery_handler
 from inventory.handler import create_inventory_handler
 from relief_requests.handler import create_request_handler, review_request_status_handler
+from shared.auth import Actor
 from shared.db import get_table
 
 
@@ -122,3 +124,44 @@ def test_admin_user_ngo_provisioning_and_db_driven_analytics(aws_mock, monkeypat
     # Verify audit logs recorded provisioning & NGO registration
     audits = json.loads(audit_logs_handler(_auth("admin-1", "admin"))["body"])
     assert audits["count"] >= 3
+
+
+def test_provision_user_auto_syncs_cognito_when_pool_configured(aws_mock, monkeypatch):
+    _seed_admin_and_staff()
+    monkeypatch.setenv("COGNITO_USER_POOL_ID", "us-east-1_testpool")
+    fake_cognito = MagicMock()
+    fake_cognito.admin_create_user.return_value = {
+        "User": {"Attributes": [{"Name": "sub", "Value": "cog-sub-123"}]}
+    }
+    admin_actor = Actor(user_id="admin-1", email="admin@wc.org", role="admin", ngo_id=None, name="Admin", active=True)
+
+    # Without explicit provision_cognito flag, defaults to True when COGNITO_USER_POOL_ID is set
+    created = provision_user(
+        {"email": "coord2@ngo.org", "name": "Coord Two", "role": "coordinator", "ngo_id": "NGO-A"},
+        actor=admin_actor,
+        cognito_client=fake_cognito,
+    )
+    assert created["user_id"] == "cog-sub-123"
+    assert created["cognito_provisioned"] is True
+    fake_cognito.admin_create_user.assert_called_once()
+    fake_cognito.admin_add_user_to_group.assert_called_once_with(
+        UserPoolId="us-east-1_testpool",
+        Username="coord2@ngo.org",
+        GroupName="coordinator",
+    )
+
+    # Explicit provision_cognito=False skips Cognito even when pool is configured
+    local_only = provision_user(
+        {
+            "user_id": "vol-local-only",
+            "email": "vollocal@ngo.org",
+            "name": "Local Vol",
+            "role": "volunteer",
+            "ngo_id": "NGO-A",
+            "provision_cognito": False,
+        },
+        actor=admin_actor,
+        cognito_client=fake_cognito,
+    )
+    assert local_only["cognito_provisioned"] is False
+    assert fake_cognito.admin_create_user.call_count == 1

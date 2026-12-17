@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { AlertTriangle, Boxes, Check, RefreshCw, Sparkles, Truck, X } from "lucide-react";
+import { AlertTriangle, Boxes, Check, History, RefreshCw, Sparkles, Truck, X } from "lucide-react";
 import { Modal } from "../components/Modal";
 import { api } from "../services/api";
 import type { AuthUser } from "../services/auth";
@@ -13,6 +13,7 @@ import type {
   InventoryItem,
   InventoryMovement,
   ReliefRequest,
+  RequestDetailResponse,
   UrgencyLevel,
   VolunteerSummary,
 } from "../types/api";
@@ -43,8 +44,11 @@ export function CoordinatorDashboard({ user }: { user: AuthUser }) {
   const [whName, setWhName] = useState("Central Relief Warehouse");
   const [invCat, setInvCat] = useState<AssistanceCategory>("BLANKETS");
   const [initQty, setInitQty] = useState(50);
+  const [whLat, setWhLat] = useState("");
+  const [whLng, setWhLng] = useState("");
 
   // Modal states (zero window.prompt)
+  const [historyModal, setHistoryModal] = useState<RequestDetailResponse | null>(null);
   const [reviewModal, setReviewModal] = useState<{
     reqId: string;
     decision: "REJECT" | "REQUEST_INFO" | "ADJUST_PRIORITY";
@@ -107,6 +111,27 @@ export function CoordinatorDashboard({ user }: { user: AuthUser }) {
       setDuplicates(res.candidates);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to fetch duplicate candidates.");
+    }
+  }
+
+  async function handleReanalyse(reqId: string) {
+    setError(null);
+    try {
+      const res = await api.reanalyseRequest(user.idToken, reqId);
+      setStatusMsg(`AI analysis refreshed for ${reqId} (${res.ai_analysis.status}).`);
+      await refreshAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "AI re-analysis failed.");
+    }
+  }
+
+  async function handleViewHistory(reqId: string) {
+    setError(null);
+    try {
+      const detail = await api.getRequestDetail(user.idToken, reqId);
+      setHistoryModal(detail);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load request audit history.");
     }
   }
 
@@ -195,11 +220,17 @@ export function CoordinatorDashboard({ user }: { user: AuthUser }) {
     e.preventDefault();
     setError(null);
     try {
+      const parsedLat = whLat.trim() ? Number(whLat.trim()) : null;
+      const parsedLng = whLng.trim() ? Number(whLng.trim()) : null;
+      if ((parsedLat === null) !== (parsedLng === null)) {
+        throw new Error("Provide both warehouse Latitude and Longitude, or leave both blank.");
+      }
       await api.createInventory(user.idToken, {
         warehouse_id: whId,
         warehouse_name: whName,
         category: invCat,
         initial_qty: Number(initQty),
+        ...(parsedLat !== null && parsedLng !== null ? { lat: parsedLat, lng: parsedLng } : {}),
       });
       setStatusMsg(`Added warehouse SKU ${whId} (${invCat}).`);
       await refreshAll();
@@ -410,6 +441,18 @@ export function CoordinatorDashboard({ user }: { user: AuthUser }) {
                   >
                     Priority
                   </button>
+                  <button
+                    onClick={() => handleReanalyse(r.request_id)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-300"
+                  >
+                    <Sparkles className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" /> Re-run AI
+                  </button>
+                  <button
+                    onClick={() => handleViewHistory(r.request_id)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-300"
+                  >
+                    <History className="h-3.5 w-3.5" /> Audit
+                  </button>
                   {["APPROVED", "PARTIALLY_ALLOCATED"].includes(r.status) && (
                     <button
                       onClick={() => handleRecommend(r)}
@@ -538,7 +581,7 @@ export function CoordinatorDashboard({ user }: { user: AuthUser }) {
 
       {tab === "inventory" && (
         <div className="space-y-6">
-          <form onSubmit={handleCreateInventory} className={`${cardCls} grid grid-cols-1 gap-3 sm:grid-cols-5`}>
+          <form onSubmit={handleCreateInventory} className={`${cardCls} grid grid-cols-1 gap-3 sm:grid-cols-7`}>
             <input value={whId} onChange={(e) => setWhId(e.target.value)} placeholder="WH ID" required className={inputCls} />
             <input value={whName} onChange={(e) => setWhName(e.target.value)} placeholder="Warehouse Name" required className={inputCls} />
             <select value={invCat} onChange={(e) => setInvCat(e.target.value as AssistanceCategory)} className={inputCls}>
@@ -549,6 +592,8 @@ export function CoordinatorDashboard({ user }: { user: AuthUser }) {
               <option value="OTHER">Other</option>
             </select>
             <input type="number" min={0} value={initQty} onChange={(e) => setInitQty(Number(e.target.value))} className={inputCls} />
+            <input type="number" step="any" value={whLat} onChange={(e) => setWhLat(e.target.value)} placeholder="Lat (opt)" className={inputCls} />
+            <input type="number" step="any" value={whLng} onChange={(e) => setWhLng(e.target.value)} placeholder="Lng (opt)" className={inputCls} />
             <button type="submit" className="rounded-xl bg-sky-700 px-3 py-2 text-xs font-bold uppercase tracking-wider text-white hover:bg-sky-800">
               Add Stock SKU
             </button>
@@ -825,6 +870,30 @@ export function CoordinatorDashboard({ user }: { user: AuthUser }) {
             <button type="submit" className="rounded-lg bg-indigo-600 px-4 py-1.5 text-xs font-bold text-white">Execute Transfer</button>
           </div>
         </form>
+      </Modal>
+      <Modal
+        open={Boolean(historyModal)}
+        title={`Request Audit History — ${historyModal?.request.request_id || ""}`}
+        subtitle={`Source: ${historyModal?.request.source || ""} · Requester: ${historyModal?.request.requester_name || "Anonymous"}`}
+        onClose={() => setHistoryModal(null)}
+      >
+        <div className="max-h-72 space-y-2 overflow-y-auto text-xs">
+          {!historyModal?.audit_history.length ? (
+            <p className="text-slate-500 dark:text-slate-400">No review decisions recorded yet.</p>
+          ) : (
+            historyModal.audit_history.map((h) => (
+              <div key={h.SK} className="rounded-lg bg-slate-50 p-2.5 dark:bg-slate-800/70 dark:text-slate-200">
+                <div className="font-bold">
+                  {h.decision}: {h.previous_status} → {h.new_status} (Priority {h.previous_priority} → {h.new_priority})
+                </div>
+                {h.reason && <div className="mt-0.5 text-slate-600 dark:text-slate-300">{h.reason}</div>}
+                <div className="mt-0.5 text-slate-500 dark:text-slate-400">
+                  {h.reviewer_name || h.reviewer_id} ({h.reviewer_role}) · {h.timestamp}
+                </div>
+              </div>
+            ))
+          )}
+        </div>
       </Modal>
     </div>
   );
