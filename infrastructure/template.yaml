@@ -1264,6 +1264,159 @@ Resources:
             Auth:
               Authorizer: CognitoAuthorizer
 
+  # ---------------------------------------------------------------------------
+  # Lambda Functions — Step 6: Admin Management, Analytics & Audit Logs
+  # ---------------------------------------------------------------------------
+  AdminListUsersFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend
+      Handler: admin.handler.list_users_handler
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref UsersTable
+      Events:
+        AdminListUsers:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /admin/users
+            Method: get
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  AdminCreateUserFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend
+      Handler: admin.handler.create_user_handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref UsersTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SystemControlTable
+        - Statement:
+            - Effect: Allow
+              Action:
+                - cognito-idp:AdminCreateUser
+                - cognito-idp:AdminAddUserToGroup
+              Resource: !GetAtt WinterConnectUserPool.Arn
+      Events:
+        AdminCreateUser:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /admin/users
+            Method: post
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  AdminUpdateUserFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend
+      Handler: admin.handler.update_user_handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref UsersTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SystemControlTable
+      Events:
+        AdminUpdateUser:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /admin/users/{id}
+            Method: patch
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  AdminNgosFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend
+      Handler: admin.handler.list_ngos_handler
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref NGOsTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref UsersTable
+      Events:
+        AdminListNgos:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /admin/ngos
+            Method: get
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  AdminCreateNgoFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend
+      Handler: admin.handler.create_ngo_handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref NGOsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SystemControlTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref UsersTable
+      Events:
+        AdminCreateNgo:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /admin/ngos
+            Method: post
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  AdminAnalyticsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend
+      Handler: admin.handler.analytics_handler
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref RequestsTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref InventoryTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref DeliveriesTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref UsersTable
+      Events:
+        AdminAnalytics:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /admin/analytics
+            Method: get
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  AdminAuditLogsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend
+      Handler: admin.handler.audit_logs_handler
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref SystemControlTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref UsersTable
+      Events:
+        AdminAuditLogs:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /admin/audit-logs
+            Method: get
+            Auth:
+              Authorizer: CognitoAuthorizer
+
 Outputs:
   ApiBaseUrl:
     Description: API Gateway invoke URL

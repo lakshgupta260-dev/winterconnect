@@ -1,28 +1,25 @@
 # WinterConnect — Project Status
 
 > **Last Updated:** 2026-12-17
-> **Current Phase:** Phase 3, Step 5 Complete — Deliveries, Recipient Confirmation, Demand Changes, Returns/Transfers & Side-by-Side E2E Integration
+> **Current Phase:** Phase 3, Step 6 Complete — Admin RBAC APIs, DB-Driven Analytics & React Frontend Foundation
 
 ## 1. Completed
 - Inspected local development environment, directory structure, installed runtimes, and AWS CLI/credential status.
-- Initialized Git repository on `main` at `C:\Users\LAKSH GUPTA\.gemini\antigravity\scratch\winterconnect` and pushed Steps 1–4 to `origin`.
-- **Step 2 (`feat/requests-ai` → `main`):** Request intake (`WR-XXX`), S3 presigned URLs, sanitized public tracking, Bedrock `converse` analyzer + deterministic fallback (`7/7` tests passing).
-- **Step 3 (`feat/step3-approvals-integrations` → `main`):** Duplicate detection, NGO verification/approval + audit history, and early Meta WhatsApp & Vapi read-only pipelines (`17/17` tests passing).
-- **Step 4 (`feat/step4-inventory-allocation` → `main`):** 6-bucket inventory, immutable movement ledger, explainable allocation engine, and concurrency-safe reservations (`20/20` tests passing).
-- **Step 5 (`feat/step5-deliveries-demand-changes`):**
-  - Implemented `backend/deliveries/` (`POST /volunteers/assign`, `GET /volunteers/me/deliveries`, `GET /deliveries/{id}`, `POST /deliveries/{id}/proof-url`, `PATCH /deliveries/{id}/status`, `POST /deliveries/{id}/confirm-receipt`, `POST /deliveries/{id}/demand-change`, `POST /demand-changes/{id}/approve`, `POST /deliveries/{id}/return`, `POST /deliveries/{id}/transfer`).
-  - Enforced strict delivery state machine, separate recipient confirmation, physical-receipt-gated returns, and zero-double-count transfers.
-  - Wired `DETAILS` and `STATUS` WhatsApp commands in `backend/integrations/meta_whatsapp.py` directly to `deliveries.service` and verified `/assistant/deliveries` with live delivery records.
-  - Wired all Step 5 Lambdas into `infrastructure/template.yaml`.
-  - Verified full unit + E2E lifecycle (`tests/integration/test_end_to_end_lifecycle.py` — `24/24` total tests passing).
+- Initialized Git repository on `main` at `C:\Users\LAKSH GUPTA\.gemini\antigravity\scratch\winterconnect` and pushed Steps 1–5 to `origin`.
+- **Step 2 (`feat/requests-ai` → `main`):** Request intake (`WR-XXX`), S3 presigned URLs, sanitized public tracking, Bedrock `converse` analyzer + deterministic fallback.
+- **Step 3 (`feat/step3-approvals-integrations` → `main`):** Duplicate detection, NGO verification/approval + audit history, and early Meta WhatsApp & Vapi read-only pipelines.
+- **Step 4 (`feat/step4-inventory-allocation` → `main`):** 6-bucket inventory, immutable movement ledger, explainable allocation engine, and concurrency-safe reservations.
+- **Step 5 (`feat/step5-deliveries-demand-changes` → `main`):** Volunteer assignment, guarded delivery state machine, S3 proof, recipient confirmation, demand changes, physical-receipt-gated returns, zero-double-count transfers, and E2E WhatsApp/Vapi integration (`24/24` tests passing).
+- **Step 6 (`feat/step6-admin-and-frontend-base`):**
+  - Implemented `backend/admin/` (`GET/POST/PATCH /admin/users`, `GET/POST /admin/ngos`, DB-driven `GET /admin/analytics`, `GET /admin/audit-logs`) and wired into `infrastructure/template.yaml` (`26/26` backend tests passing).
+  - Scaffolded `frontend/` (React + TypeScript + Vite + Tailwind CSS) with Cognito authentication, typed API client, Public Request Form (optional contact info, S3 upload, assisted mode), Public Request Tracker, Recipient Confirmation form, and Staff Sign-In (`tsc && vite build` clean).
 
 ## 2. In Progress
-- Awaiting user confirmation to begin **Step 6: Admin User/NGO Management, Database-Driven Impact & Analytics Dashboard Backend, and Full Security Audit**.
+- Awaiting user confirmation to begin **Step 7: Role Dashboards (NGO Coordinator, Volunteer & Admin UIs) + Live AWS Deployment Preparation**.
 
 ## 3. Pending
-- **Step 6:** Admin user/NGO provisioning, database-driven request/inventory/delivery/impact analytics, audit logs, and full security/integration verification.
-- **Step 7:** React + TypeScript + Vite + Tailwind frontend dashboards (Public, Coordinator, Volunteer, Admin).
-- **Step 8:** Concurrency/reconciliation verification & live AWS SAM deployment.
+- **Step 7:** Full React dashboards for NGO Coordinator (triage, AI/duplicates, inventory, explainable allocations, demand-change/return/transfer approvals), Volunteer (assigned deliveries, status/proof, WhatsApp connect, Vapi call), and Admin (impact analytics, users/NGOs, audit logs).
+- **Step 8:** AWS CLI/SAM deployment verification, live Bedrock/Cognito/S3/DynamoDB smoke tests, and demo readiness.
 
 ## 4. Environment Readiness & Blockers
 
