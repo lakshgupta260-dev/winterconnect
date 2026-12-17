@@ -53,7 +53,9 @@
 
 ---
 
-## 3. Handoff Tasks for Divyansh (Immediate Priorities)
+## 3. Handoff Tasks for Divyansh (Code & Tests Only — Laksh Will Plug In Live Credentials)
+
+> **Ownership Split:** Divyansh implements **all code, API adapters, error handling, UI polish, and tests** below so the platform is 100% plug-and-play. Laksh already has the Meta & Vapi accounts/credentials on his machine and will plug them into AWS Secrets Manager (`winterconnect/integrations/dev`) and test the live calls/messages afterward. **Do not hardcode or commit any credentials.**
 
 ### Task A — Make Frontend Interactive with Loading Indicators (All Dashboards & Forms)
 Users currently see a ~1–2s pause on AWS Lambda calls without button feedback. Add clear loading indicators across all interactive actions so users immediately see progress and cannot double-click:
@@ -62,27 +64,33 @@ Users currently see a ~1–2s pause on AWS Lambda calls without button feedback.
 - **`frontend/src/dashboards/AdminDashboard.tsx`:** Add loading states on `Approve Coordinator`, `Reject`, `Create User`, `Deactivate/Activate`, `Add NGO`, and `Refresh`.
 - **`frontend/src/pages/PublicRequestPage.tsx` & `TrackRequestPage.tsx`:** Ensure submit/track/confirm buttons consistently show animated spinner + disabled state during AWS requests.
 
-### Task B — Upgrade Vapi to Auto-Switch Hindi / English (Remove Language Dropdown) & Connect Live Vapi
-1. **Frontend (`frontend/src/dashboards/VolunteerDashboard.tsx` & `frontend/src/services/api.ts`):**
+### Task B — Make Vapi Code 100% Plug-and-Play with Automatic Hindi / English Switching
+1. **Remove Manual Language Selector (`frontend/src/dashboards/VolunteerDashboard.tsx` & `frontend/src/services/api.ts`):**
    - **Remove** the `Hindi / English / Hinglish` `<select>` dropdown from the Vapi AI Phone Assistant card.
-   - Replace with a direct one-click **`Request AI Call`** button (sending `language: "auto"` or omitting manual language choice).
-2. **Backend (`backend/integrations/vapi.py` & `tests/unit/test_integrations_pipeline.py`):**
-   - Update `initiate_vapi_call` so `language` defaults to `"auto"` (accept `"auto"` instead of requiring user selection of `en`/`hi`/`hinglish`).
-   - Pass multilingual auto-detection settings in `assistantOverrides` (for example, `transcriber: {"provider": "deepgram", "model": "nova-2", "language": "multi"}` and a system/variable instruction telling the assistant to detect and seamlessly switch between **English and Hindi/Hinglish** based on how the volunteer speaks on the call).
-3. **Live Vapi Account & Secrets Setup (`winterconnect/integrations/dev` in `us-east-1`):**
-   - Create/configure the Vapi Assistant with **read-only tools** pointing to the deployed API Gateway (`https://8q1cqh5wy5.execute-api.us-east-1.amazonaws.com/v1/assistant/summary`, `/assistant/requests/{id}`, `/assistant/inventory`, `/assistant/deliveries`) passing the `X-Vapi-Secret` header.
-   - Populate real values in AWS Secrets Manager (`winterconnect/integrations/dev`) for `VAPI_API_KEY`, `VAPI_ASSISTANT_ID`, `VAPI_PHONE_NUMBER_ID`, and `VAPI_SERVICE_SECRET` (never commit secrets to Git!).
-   - Verify end-to-end outbound call initiation and live Hindi ↔ English auto-switching during the call.
+   - Replace with a single **`Request AI Call`** button (sending `language: "auto"` or omitting manual selection).
+2. **Backend Auto-Language & Vapi Payload (`backend/integrations/vapi.py`):**
+   - Update `initiate_vapi_call` so `language` defaults to `"auto"` (accept `"auto"` instead of forcing `en`/`hi`/`hinglish`).
+   - Pass multilingual auto-detection settings in `assistantOverrides` (e.g., `transcriber: {"provider": "deepgram", "model": "nova-2", "language": "multi"}` and clear prompt/variable instructions so Vapi automatically detects and switches seamlessly between **Hindi, Hinglish, and English** mid-call based on what the volunteer speaks).
+   - Verify Vapi `POST /integrations/vapi/call` handles Vapi HTTP `4xx`/`5xx` error responses cleanly and returns clear actionable errors.
+3. **Verify Read-Only Vapi Tool Webhook Compatibility (`backend/integrations/handler.py` & `vapi.py`):**
+   - Double-check `GET /assistant/summary`, `GET /assistant/requests/{id}`, `GET /assistant/inventory`, and `GET /assistant/deliveries` responses are concise and speech-friendly for Vapi voice tools, enforce `X-Vapi-Secret` cleanly, and support both direct query calls and standard Vapi tool payload formats if needed (remain strictly read-only — `405` on writes).
+   - Add/update unit tests in `tests/unit/test_integrations_pipeline.py` covering `language="auto"` + multilingual `assistantOverrides` + mocked live Vapi HTTP call.
 
-### Task C — Connect & Verify Live Meta WhatsApp Cloud API
-1. **Meta Developer Portal Setup:**
-   - Configure WhatsApp Business Cloud API app, phone number ID, permanent/system-user access token, app secret, and verify token.
-   - Set Webhook Callback URL to `https://8q1cqh5wy5.execute-api.us-east-1.amazonaws.com/v1/integrations/meta/webhook` and subscribe to `messages`.
-2. **AWS Secrets Manager (`winterconnect/integrations/dev` in `us-east-1`):**
-   - Update `META_APP_SECRET`, `META_VERIFY_TOKEN`, `META_ACCESS_TOKEN`, and `META_PHONE_NUMBER_ID` via AWS Console or CLI.
-3. **Live Verification Checklist:**
-   - Confirm Meta webhook `GET` challenge verification passes.
-   - Connect a real volunteer phone number via OTP from **Volunteer Field Workspace**, verify OTP delivery, and test live inbound WhatsApp commands (`TASKS`, `DETAILS <DELIVERY_ID>`, `STATUS <DELIVERY_ID> ...`) with `X-Hub-Signature-256` validation.
+### Task C — Finish & Harden Meta WhatsApp Cloud API Code (Plug-and-Play for Live Credentials)
+Review `backend/integrations/meta_whatsapp.py` and `backend/integrations/handler.py` end-to-end so Laksh only needs to enter `META_*` values into AWS Secrets Manager (`winterconnect/integrations/dev`) and paste the webhook URL into Meta:
+1. **Webhook Signature & Challenge Verification:**
+   - Ensure `GET /integrations/meta/webhook` returns raw `hub.challenge` cleanly with `Content-Type: text/plain` (HTTP `200`) as Meta expects (verify API Gateway proxy doesn't JSON-quote the challenge string!).
+   - Ensure `POST /integrations/meta/webhook` verifies `X-Hub-Signature-256` against the exact raw request body and `META_APP_SECRET`, handles Meta's status/delivery callback webhooks (`statuses` array without `messages`) gracefully without erroring, and deduplicates `message.id` cleanly.
+2. **OTP Delivery & Volunteer Menu Completeness:**
+   - Verify `start_whatsapp_connect` sends the real WhatsApp OTP template/text cleanly via Meta Graph API when `META_ACCESS_TOKEN` & `META_PHONE_NUMBER_ID` are set (keep `dev_otp` fallback ONLY when credentials are `REPLACE_ME`), and surfaces helpful error messages if Meta rejects an unapproved template or recipient number.
+   - Verify interactive menu replies (`TASKS`, `DETAILS <ID>`, `STATUS <ID> <NEXT_STATUS>`, invalid command help text) work cleanly end-to-end and return readable WhatsApp replies.
+3. **Unit Tests (`tests/unit/test_integrations_pipeline.py`):**
+   - Add tests for raw plain-text `hub.challenge` return, Meta status-only webhook payloads (`statuses` without `messages`), live-mode mocked `send_whatsapp_text` OTP path, and all volunteer commands.
+
+### Task D — Hand Off Ready-to-Deploy Code
+After completing Tasks A–C:
+1. Run `python -m pytest` (must pass 100%) and `cd frontend && npm run build`.
+2. Push your branch/commits to GitHub (`origin/main`) and let Laksh know — Laksh will run `sam deploy`, plug his Meta & Vapi secrets into AWS Secrets Manager (`winterconnect/integrations/dev`), and test live WhatsApp + outbound AI voice calls!
 
 ---
 
