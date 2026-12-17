@@ -1,0 +1,30 @@
+"""Constants and state-transition guardrails for WinterConnect deliveries."""
+
+from __future__ import annotations
+
+DELIVERY_TRANSITIONS: dict[str, set[str]] = {
+    "ASSIGNED": {"PICKED_UP", "DELIVERY_CANCELLED"},
+    "PICKED_UP": {"OUT_FOR_DELIVERY", "RETURN_PENDING", "TRANSFER_PENDING"},
+    "OUT_FOR_DELIVERY": {"DELIVERED", "DELIVERY_FAILED", "RETURN_PENDING", "TRANSFER_PENDING"},
+    "RETURN_PENDING": {"RETURNED"},
+    "TRANSFER_PENDING": {"DELIVERY_CANCELLED"},
+    "DELIVERY_FAILED": {"RETURN_PENDING", "RETURNED"},
+    "DELIVERED": set(),
+    "RETURNED": set(),
+    "DELIVERY_CANCELLED": set(),
+}
+
+ALLOWED_CONFIRMATION_METHODS = {
+    "VERIFICATION_LINK",
+    "CONFIRMATION_CODE",
+    "SHELTER_REP",
+    "AUTHORIZED_FALLBACK",
+}
+
+ALLOWED_PROOF_CONTENT_TYPES = {
+    "image/jpeg": "jpg",
+    "image/png": "png",
+    "image/webp": "webp",
+}
+
+ACTIVE_DELIVERY_STATUSES = {"ASSIGNED", "PICKED_UP", "OUT_FOR_DELIVERY", "RETURN_PENDING", "TRANSFER_PENDING"}

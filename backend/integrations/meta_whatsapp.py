@@ -15,10 +15,17 @@ from typing import Any, Callable
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
+from deliveries.service import get_delivery_detail, transition_delivery_status
 from shared.auth import Actor
 from shared.config import get_integration_secret, settings
 from shared.db import from_decimal, get_table, utc_now_iso
-from shared.errors import AuthenticationError, ExternalServiceError, ForbiddenError, ValidationError
+from shared.errors import (
+    AppError,
+    AuthenticationError,
+    ExternalServiceError,
+    ForbiddenError,
+    ValidationError,
+)
 from shared.logging_utils import log_event
 from shared.validation import require_str, validate_e164_phone
 
@@ -309,6 +316,14 @@ def handle_meta_webhook(
                 text_body = ((msg.get("text") or {}).get("body") or "").strip()
                 cmd = text_body.upper()
                 vol_id = volunteer["user_id"]
+                vol_actor = Actor(
+                    user_id=vol_id,
+                    email=str(volunteer.get("email", "")),
+                    role="volunteer",
+                    ngo_id=volunteer.get("ngo_id"),
+                    name=str(volunteer.get("name", vol_id)),
+                    active=True,
+                )
 
                 if cmd in {"1", "TASKS", "VIEW ASSIGNED TASKS", "VIEW_TASKS"}:
                     tasks = _list_volunteer_tasks_summary(vol_id)
@@ -320,26 +335,63 @@ def handle_meta_webhook(
                             "tasks": tasks,
                         }
                     )
-                elif cmd.startswith("STATUS "):
-                    # Format: STATUS <DELIVERY_ID> <NEW_STATUS>
+                elif cmd.startswith("DETAILS "):
                     parts = cmd.split()
-                    if len(parts) == 3 and status_updater is not None:
-                        actor = Actor(
-                            user_id=vol_id,
-                            email=str(volunteer.get("email", "")),
-                            role="volunteer",
-                            ngo_id=volunteer.get("ngo_id"),
-                            name=str(volunteer.get("name", vol_id)),
-                            active=True,
-                        )
-                        updated = status_updater(parts[1], parts[2], actor)
+                    if len(parts) == 2:
+                        try:
+                            detail = get_delivery_detail(parts[1], actor=vol_actor)
+                            processed.append(
+                                {
+                                    "message_id": msg_id,
+                                    "outcome": "DETAILS_FETCHED",
+                                    "delivery": detail,
+                                }
+                            )
+                        except AppError as exc:
+                            processed.append(
+                                {
+                                    "message_id": msg_id,
+                                    "outcome": "DETAILS_REJECTED",
+                                    "error": exc.message,
+                                }
+                            )
+                    else:
                         processed.append(
                             {
                                 "message_id": msg_id,
-                                "outcome": "STATUS_UPDATED",
-                                "delivery": updated,
+                                "outcome": "DETAILS_COMMAND_HELP",
+                                "reply": "Use: DETAILS <DELIVERY_ID>",
                             }
                         )
+                elif cmd.startswith("STATUS "):
+                    # Format: STATUS <DELIVERY_ID> <NEW_STATUS>
+                    parts = cmd.split()
+                    if len(parts) == 3:
+                        try:
+                            if status_updater is not None:
+                                updated = status_updater(parts[1], parts[2], vol_actor)
+                            else:
+                                updated = transition_delivery_status(
+                                    parts[1],
+                                    {"status": parts[2]},
+                                    actor=vol_actor,
+                                    operation_id=f"WA-{msg_id}",
+                                )
+                            processed.append(
+                                {
+                                    "message_id": msg_id,
+                                    "outcome": "STATUS_UPDATED",
+                                    "delivery": updated,
+                                }
+                            )
+                        except AppError as exc:
+                            processed.append(
+                                {
+                                    "message_id": msg_id,
+                                    "outcome": "STATUS_UPDATE_REJECTED",
+                                    "error": exc.message,
+                                }
+                            )
                     else:
                         processed.append(
                             {

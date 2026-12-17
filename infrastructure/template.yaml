@@ -744,10 +744,18 @@ Resources:
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref SystemControlTable
-        - DynamoDBReadPolicy:
+        - DynamoDBCrudPolicy:
             TableName: !Ref UsersTable
-        - DynamoDBReadPolicy:
+        - DynamoDBCrudPolicy:
             TableName: !Ref DeliveriesTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref InventoryTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref AllocationsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref RequestsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref InventoryMovementsTable
         - AWSSecretsManagerGetSecretValuePolicy:
             SecretArn: !Ref IntegrationSecrets
       Events:
@@ -990,6 +998,269 @@ Resources:
             RestApiId: !Ref WinterConnectApi
             Path: /allocations
             Method: get
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  # ---------------------------------------------------------------------------
+  # Lambda Functions — Step 5: Deliveries, Confirmation, Demand Changes & Transfers
+  # ---------------------------------------------------------------------------
+  AssignVolunteerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend
+      Handler: deliveries.handler.assign_volunteer_handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref DeliveriesTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref AllocationsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref RequestsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref UsersTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SystemControlTable
+      Events:
+        AssignVolunteer:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /volunteers/assign
+            Method: post
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  VolunteerDeliveriesFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend
+      Handler: deliveries.handler.list_my_deliveries_handler
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref DeliveriesTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref UsersTable
+      Events:
+        MyDeliveries:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /volunteers/me/deliveries
+            Method: get
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  GetDeliveryFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend
+      Handler: deliveries.handler.get_delivery_handler
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref DeliveriesTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref UsersTable
+      Events:
+        GetDelivery:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /deliveries/{id}
+            Method: get
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  DeliveryProofUrlFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend
+      Handler: deliveries.handler.proof_url_handler
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref DeliveriesTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref UsersTable
+        - S3WritePolicy:
+            BucketName: !Ref UploadsBucket
+      Events:
+        ProofUrl:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /deliveries/{id}/proof-url
+            Method: post
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  TransitionDeliveryFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend
+      Handler: deliveries.handler.transition_delivery_handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref DeliveriesTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref InventoryTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref AllocationsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref RequestsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref InventoryMovementsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref UsersTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SystemControlTable
+      Events:
+        TransitionDelivery:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /deliveries/{id}/status
+            Method: patch
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  ConfirmReceiptFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend
+      Handler: deliveries.handler.confirm_receipt_handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref DeliveriesTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SystemControlTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref UsersTable
+      Events:
+        ConfirmReceiptPublic:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /deliveries/{id}/confirm-receipt
+            Method: post
+        ConfirmReceiptStaff:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /deliveries/{id}/confirm-receipt/staff
+            Method: post
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  ReportDemandChangeFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend
+      Handler: deliveries.handler.report_demand_change_handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref DemandChangesTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref DeliveriesTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref RequestsTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref UsersTable
+      Events:
+        ReportDemandChange:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /deliveries/{id}/demand-change
+            Method: post
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  ApproveDemandChangeFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend
+      Handler: deliveries.handler.approve_demand_change_handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref DemandChangesTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref DeliveriesTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref InventoryTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref RequestsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref InventoryMovementsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SystemControlTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref UsersTable
+      Events:
+        ApproveDemandChange:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /demand-changes/{id}/approve
+            Method: post
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  ReturnDeliveryFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend
+      Handler: deliveries.handler.return_delivery_handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref DeliveriesTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref InventoryTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref AllocationsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref RequestsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref InventoryMovementsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref UsersTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SystemControlTable
+      Events:
+        ReturnDelivery:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /deliveries/{id}/return
+            Method: post
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  TransferDeliveryFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend
+      Handler: deliveries.handler.transfer_delivery_handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref DeliveriesTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref InventoryTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref AllocationsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref RequestsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref InventoryMovementsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref UsersTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SystemControlTable
+      Events:
+        TransferDelivery:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WinterConnectApi
+            Path: /deliveries/{id}/transfer
+            Method: post
             Auth:
               Authorizer: CognitoAuthorizer
 
