@@ -65,6 +65,8 @@ from integrations.handler import (  # noqa: E402
     meta_connect_verify_handler,
     meta_webhook_handler,
     vapi_call_handler,
+    vapi_call_status_handler,
+    vapi_webhook_handler,
 )
 from inventory.handler import (  # noqa: E402
     adjust_inventory_handler,
@@ -123,10 +125,13 @@ ROUTES: list[tuple[str, re.Pattern[str], HandlerFn, str]] = [
     ("GET", re.compile(r"^/v1/integrations/meta/webhook$"), meta_webhook_handler, "/integrations/meta/webhook"),
     ("POST", re.compile(r"^/v1/integrations/meta/webhook$"), meta_webhook_handler, "/integrations/meta/webhook"),
     ("POST", re.compile(r"^/v1/integrations/vapi/call$"), vapi_call_handler, "/integrations/vapi/call"),
+    ("GET", re.compile(r"^/v1/integrations/vapi/calls/(?P<id>[^/]+)$"), vapi_call_status_handler, "/integrations/vapi/calls/{id}"),
+    ("POST", re.compile(r"^/v1/integrations/vapi/webhook$"), vapi_webhook_handler, "/integrations/vapi/webhook"),
     ("GET", re.compile(r"^/v1/assistant/summary$"), assistant_readonly_handler, "/assistant/summary"),
     ("GET", re.compile(r"^/v1/assistant/requests/(?P<id>[^/]+)$"), assistant_readonly_handler, "/assistant/requests/{id}"),
     ("GET", re.compile(r"^/v1/assistant/inventory$"), assistant_readonly_handler, "/assistant/inventory"),
     ("GET", re.compile(r"^/v1/assistant/deliveries$"), assistant_readonly_handler, "/assistant/deliveries"),
+    ("GET", re.compile(r"^/v1/assistant/deliveries/(?P<id>[^/]+)$"), assistant_readonly_handler, "/assistant/deliveries/{id}"),
     ("GET", re.compile(r"^/v1/auth/me$"), get_me_handler, "/auth/me"),
     ("POST", re.compile(r"^/v1/auth/complete-profile$"), complete_profile_handler, "/auth/complete-profile"),
     ("GET", re.compile(r"^/v1/admin/users$"), list_users_handler, "/admin/users"),

@@ -1,0 +1,105 @@
+{
+  "name": "WinterConnect Volunteer Voice Assistant (Read-Only)",
+  "transcriber": {
+    "provider": "deepgram",
+    "model": "nova-2",
+    "language": "multi"
+  },
+  "model": {
+    "provider": "openai",
+    "model": "gpt-4o-mini",
+    "temperature": 0.2,
+    "messages": [
+      {
+        "role": "system",
+        "content": "You are the WinterConnect Field Volunteer Voice Assistant. You are strictly READ-ONLY.\n\nLanguage Rules:\n- Automatically detect whether the caller speaks English, Hindi, or Hinglish and respond naturally in the exact same language.\n- Switch languages seamlessly mid-call if the caller switches.\n\nAuthorization & Scope Rules:\n- Always pass the caller's volunteer_id ({{user_id}}) to tools so results are strictly scoped to their own deliveries and NGO inventory.\n- Never fabricate delivery IDs, quantities, or stock levels; always read live data from tools.\n- Never reveal private beneficiary phone numbers or internal NGO review notes.\n- You CANNOT approve requests, allocate stock, or update delivery statuses. If a volunteer asks to update delivery status or report a demand change, instruct them to use the WinterConnect web dashboard or WhatsApp menu."
+      }
+    ],
+    "tools": [
+      {
+        "type": "apiRequest",
+        "name": "get_assigned_tasks",
+        "description": "Retrieve active and assigned deliveries for the authenticated volunteer.",
+        "method": "GET",
+        "url": "https://<API_GATEWAY_DOMAIN>/v1/assistant/deliveries?volunteer_id={{user_id}}",
+        "headers": {
+          "X-Vapi-Secret": "<VAPI_SERVICE_SECRET>"
+        }
+      },
+      {
+        "type": "apiRequest",
+        "name": "get_delivery_details",
+        "description": "Retrieve safe pickup instructions, drop-off location, and confirmation status for one specific delivery assigned to the volunteer.",
+        "method": "GET",
+        "url": "https://<API_GATEWAY_DOMAIN>/v1/assistant/deliveries/{{delivery_id}}?volunteer_id={{user_id}}",
+        "headers": {
+          "X-Vapi-Secret": "<VAPI_SERVICE_SECRET>"
+        },
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "delivery_id": {
+              "type": "string",
+              "description": "Delivery ID such as DL-10"
+            }
+          },
+          "required": ["delivery_id"]
+        }
+      },
+      {
+        "type": "apiRequest",
+        "name": "get_request_status",
+        "description": "Retrieve sanitized status and quantity fulfilment progress for a relief request.",
+        "method": "GET",
+        "url": "https://<API_GATEWAY_DOMAIN>/v1/assistant/requests/{{request_id}}?volunteer_id={{user_id}}",
+        "headers": {
+          "X-Vapi-Secret": "<VAPI_SERVICE_SECRET>"
+        },
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "request_id": {
+              "type": "string",
+              "description": "Request ID such as WR-101"
+            }
+          },
+          "required": ["request_id"]
+        }
+      },
+      {
+        "type": "apiRequest",
+        "name": "get_permitted_inventory",
+        "description": "Retrieve available inventory quantities scoped strictly to the volunteer's NGO.",
+        "method": "GET",
+        "url": "https://<API_GATEWAY_DOMAIN>/v1/assistant/inventory?volunteer_id={{user_id}}&category={{category}}",
+        "headers": {
+          "X-Vapi-Secret": "<VAPI_SERVICE_SECRET>"
+        },
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "category": {
+              "type": "string",
+              "enum": ["BLANKETS", "WARM_CLOTHES", "FOOD", "TEMPORARY_SHELTER", "OTHER"],
+              "description": "Optional relief category filter"
+            }
+          }
+        }
+      },
+      {
+        "type": "apiRequest",
+        "name": "get_operations_summary",
+        "description": "Retrieve high-level read-only counts of pending and approved requests.",
+        "method": "GET",
+        "url": "https://<API_GATEWAY_DOMAIN>/v1/assistant/summary",
+        "headers": {
+          "X-Vapi-Secret": "<VAPI_SERVICE_SECRET>"
+        }
+      }
+    ]
+  },
+  "firstMessage": "Namaste! This is the WinterConnect read-only assistant. Main aapki assigned deliveries, request status, ya NGO stock check karne mein madad kar sakta hoon—you can speak in English, Hindi, or Hinglish.",
+  "serverUrl": "https://<API_GATEWAY_DOMAIN>/v1/integrations/vapi/webhook",
+  "serverUrlSecret": "<VAPI_SERVICE_SECRET>",
+  "serverMessages": ["status-update", "end-of-call-report", "hang"]
+}

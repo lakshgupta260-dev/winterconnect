@@ -18,6 +18,7 @@ AI-powered winter-relief and volunteer coordination platform connecting people n
 - [IMPLEMENTATION_PLAN.md](./IMPLEMENTATION_PLAN.md)
 - [PROJECT_STATUS.md](./PROJECT_STATUS.md)
 - [SETUP.md](./SETUP.md)
+- [docs/INTEGRATIONS_SETUP.md](./docs/INTEGRATIONS_SETUP.md) (Meta WhatsApp & Vapi setup + credentials reference)
 
 ## Running Tests Locally
 ```powershell

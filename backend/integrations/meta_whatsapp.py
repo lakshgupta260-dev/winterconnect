@@ -7,8 +7,6 @@ import hmac
 import json
 import secrets
 import time
-import urllib.error
-import urllib.request
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
@@ -16,6 +14,7 @@ from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
 from deliveries.service import get_delivery_detail, transition_delivery_status
+from integrations._http import post_json_with_retries
 from integrations.vapi import initiate_vapi_call
 from shared.auth import Actor
 from shared.config import get_integration_secret, settings
@@ -72,35 +71,14 @@ def _send_whatsapp_payload(
         "Content-Type": "application/json",
     }
 
-    if http_post is not None:
-        resp = http_post(url, headers, payload)
-        if isinstance(resp, dict) and resp.get("error"):
-            err_obj = resp["error"]
-            err_msg = err_obj.get("message") if isinstance(err_obj, dict) else str(err_obj)
-            raise ExternalServiceError(f"Meta WhatsApp API rejected message: {err_msg}")
-        return {"sent": True, "mode": "LIVE", "response": resp, "payload": payload}
-
-    req = urllib.request.Request(
+    resp = post_json_with_retries(
         url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers=headers,
-        method="POST",
+        headers,
+        payload,
+        service_name="Meta WhatsApp",
+        http_post=http_post,
     )
-    try:
-        with urllib.request.urlopen(req, timeout=10) as res:
-            body = json.loads(res.read().decode("utf-8"))
-            return {"sent": True, "mode": "LIVE", "response": body, "payload": payload}
-    except urllib.error.HTTPError as exc:
-        raw_err = exc.read().decode("utf-8", errors="replace")
-        detail = raw_err[:300]
-        try:
-            parsed = json.loads(raw_err)
-            detail = (parsed.get("error") or {}).get("message") or detail
-        except json.JSONDecodeError:
-            pass
-        raise ExternalServiceError(f"Meta WhatsApp API error (HTTP {exc.code}): {detail or exc.reason}") from exc
-    except urllib.error.URLError as exc:
-        raise ExternalServiceError(f"Failed to send WhatsApp message: {exc.reason}") from exc
+    return {"sent": True, "mode": "LIVE", "response": resp, "payload": payload}
 
 
 def send_whatsapp_text(
@@ -535,10 +513,20 @@ def handle_meta_webhook(
             value = change.get("value", {})
 
             for st in value.get("statuses", []):
+                st_status = str(st.get("status") or "").lower()
+                st_errors = st.get("errors") or []
+                if st_status == "failed" or st_errors:
+                    log_event(
+                        "WARNING",
+                        "whatsapp_delivery_status_failed",
+                        status_id=st.get("id"),
+                        errors=st_errors,
+                    )
                 processed.append(
                     {
                         "status_id": st.get("id"),
                         "status": st.get("status"),
+                        "errors": st_errors,
                         "outcome": "STATUS_CALLBACK_ACK",
                     }
                 )

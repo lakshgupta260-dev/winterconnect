@@ -17,9 +17,12 @@ from integrations.handler import (
     meta_connect_verify_handler,
     meta_webhook_handler,
     vapi_call_handler,
+    vapi_call_status_handler,
+    vapi_webhook_handler,
 )
+from integrations._http import post_json_with_retries
 from integrations.meta_whatsapp import handle_meta_webhook, start_whatsapp_connect
-from integrations.vapi import initiate_vapi_call
+from integrations.vapi import get_vapi_assistant_config, initiate_vapi_call
 from relief_requests.handler import create_request_handler
 from shared.auth import Actor
 from shared.db import get_table
@@ -456,3 +459,203 @@ def test_vapi_outbound_call_auto_language_and_readonly_assistant(aws_mock, monke
     req_body = json.loads(req_resp["body"])
     assert req_body["request_id"] == req_id
     assert "spoken_summary" in req_body
+
+
+def test_http_retries_vapi_call_status_webhook_and_assistant_authorization(aws_mock, monkeypatch):
+    import io
+    import urllib.error
+
+    monkeypatch.setenv("VAPI_SERVICE_SECRET", "vapi_secret_123")
+    monkeypatch.setenv("VAPI_API_KEY", "vapi_key")
+    monkeypatch.setenv("VAPI_ASSISTANT_ID", "asst_1")
+    monkeypatch.setenv("VAPI_PHONE_NUMBER_ID", "ph_1")
+
+    # 1. Transient HTTP 503 retries and succeeds on 3rd attempt
+    attempts = {"count": 0}
+
+    class _FakeResp:
+        def __init__(self, body: bytes):
+            self._body = body
+
+        def read(self):
+            return self._body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    def _flaky_urlopen(req, timeout=10):
+        attempts["count"] += 1
+        if attempts["count"] < 3:
+            raise urllib.error.HTTPError(req.full_url, 503, "Service Unavailable", {}, io.BytesIO(b'{"error":"busy"}'))
+        return _FakeResp(b'{"id":"call_retry_ok","status":"queued"}')
+
+    monkeypatch.setattr("urllib.request.urlopen", _flaky_urlopen)
+    monkeypatch.setattr("time.sleep", lambda _s: None)
+    retry_out = post_json_with_retries(
+        "https://api.vapi.ai/call/phone",
+        {"Content-Type": "application/json"},
+        {"test": True},
+        service_name="Vapi",
+    )
+    assert attempts["count"] == 3
+    assert retry_out["id"] == "call_retry_ok"
+
+    # 2. Seed two volunteers in NGO-A and NGO-B, inventory, and a delivery for vol-2
+    _seed_volunteer("vol-2", phone="+919800000002")
+    get_table("WinterConnect_Users_test").put_item(
+        Item={
+            "PK": "USER#vol-other",
+            "SK": "META",
+            "user_id": "vol-other",
+            "role": "volunteer",
+            "ngo_id": "NGO-B",
+            "name": "Other Vol",
+            "active": True,
+        }
+    )
+    get_table("WinterConnect_Inventory_test").put_item(
+        Item={
+            "PK": "INV#NGO-A-WH01-BLANKETS",
+            "SK": "META",
+            "inventory_id": "NGO-A-WH01-BLANKETS",
+            "ngo_id": "NGO-A",
+            "warehouse_id": "WH01",
+            "warehouse_name": "Hub A",
+            "wh_cat_sk": "WH01#BLANKETS",
+            "category": "BLANKETS",
+            "avail_inv_sk": "000040#NGO-A-WH01-BLANKETS",
+            "qty_available": 40,
+            "qty_allocated": 0,
+        }
+    )
+    get_table("WinterConnect_Inventory_test").put_item(
+        Item={
+            "PK": "INV#NGO-B-WH01-BLANKETS",
+            "SK": "META",
+            "inventory_id": "NGO-B-WH01-BLANKETS",
+            "ngo_id": "NGO-B",
+            "warehouse_id": "WH01",
+            "warehouse_name": "Hub B",
+            "wh_cat_sk": "WH01#BLANKETS",
+            "category": "BLANKETS",
+            "avail_inv_sk": "000099#NGO-B-WH01-BLANKETS",
+            "qty_available": 99,
+            "qty_allocated": 0,
+        }
+    )
+    get_table("WinterConnect_Deliveries_test").put_item(
+        Item={
+            "PK": "DELIV#DL-22",
+            "SK": "META",
+            "delivery_id": "DL-22",
+            "request_id": "WR-202",
+            "volunteer_id": "vol-2",
+            "ngo_id": "NGO-A",
+            "category": "BLANKETS",
+            "quantity": 15,
+            "status": "PICKED_UP",
+            "status_created_sk": "PICKED_UP#2026-12-18T00:00:00+00:00",
+            "pickup_instructions": "Gate 1",
+            "dropoff_location": "Yamuna Pushta",
+            "dropoff_landmark": "Iron Bridge",
+            "recipient_confirmation_status": "UNCONFIRMED",
+        }
+    )
+
+    # 3. Call persistence + Vapi webhook status-update & end-of-call-report + ownership check
+    actor = Actor(user_id="vol-2", email="v2@ngo.org", role="volunteer", ngo_id="NGO-A", name="Vol2", active=True)
+    call_res = initiate_vapi_call(
+        {"consent": True},
+        actor=actor,
+        http_post=lambda url, hdrs, body: {"id": "call_status_1", "status": "queued"},
+    )
+    assert call_res["call_status"] == "queued"
+
+    # Bad secret rejected on Vapi webhook
+    bad_hook = vapi_webhook_handler({"httpMethod": "POST", "headers": {}, "body": "{}"})
+    assert bad_hook["statusCode"] == 403
+
+    # status-update updates call status
+    st_hook = vapi_webhook_handler(
+        {
+            "httpMethod": "POST",
+            "headers": {"X-Vapi-Secret": "vapi_secret_123"},
+            "body": json.dumps({"message": {"type": "status-update", "status": "in-progress", "call": {"id": "call_status_1"}}}),
+        }
+    )
+    assert st_hook["statusCode"] == 200
+    assert json.loads(st_hook["body"])["status"] == "in-progress"
+
+    # end-of-call-report marks ended with duration
+    end_hook = vapi_webhook_handler(
+        {
+            "httpMethod": "POST",
+            "headers": {"X-Vapi-Secret": "vapi_secret_123"},
+            "body": json.dumps(
+                {
+                    "message": {
+                        "type": "end-of-call-report",
+                        "endedReason": "customer-ended-call",
+                        "durationSeconds": 48,
+                        "call": {"id": "call_status_1"},
+                    }
+                }
+            ),
+        }
+    )
+    assert end_hook["statusCode"] == 200
+
+    # Owner volunteer can read call status; another volunteer gets 403
+    owner_status = vapi_call_status_handler(_auth_event("vol-2", "volunteer") | {"pathParameters": {"id": "call_status_1"}})
+    assert owner_status["statusCode"] == 200
+    assert json.loads(owner_status["body"])["status"] == "ended"
+    assert json.loads(owner_status["body"])["duration_seconds"] == 48
+
+    other_status = vapi_call_status_handler(_auth_event("vol-other", "volunteer") | {"pathParameters": {"id": "call_status_1"}})
+    assert other_status["statusCode"] == 403
+
+    # 4. Read-only /assistant/deliveries/{id} & /assistant/inventory enforce volunteer authorization + NGO scoping
+    ok_det = assistant_readonly_handler(
+        {
+            "httpMethod": "GET",
+            "resource": "/assistant/deliveries/{id}",
+            "pathParameters": {"id": "DL-22"},
+            "queryStringParameters": {"volunteer_id": "vol-2"},
+            "headers": {"X-Vapi-Secret": "vapi_secret_123"},
+        }
+    )
+    assert ok_det["statusCode"] == 200
+    assert json.loads(ok_det["body"])["dropoff_location"] == "Yamuna Pushta"
+
+    forbidden_det = assistant_readonly_handler(
+        {
+            "httpMethod": "GET",
+            "resource": "/assistant/deliveries/{id}",
+            "pathParameters": {"id": "DL-22"},
+            "queryStringParameters": {"volunteer_id": "vol-other"},
+            "headers": {"X-Vapi-Secret": "vapi_secret_123"},
+        }
+    )
+    assert forbidden_det["statusCode"] == 403
+
+    scoped_inv = assistant_readonly_handler(
+        {
+            "httpMethod": "GET",
+            "resource": "/assistant/inventory",
+            "queryStringParameters": {"volunteer_id": "vol-2", "category": "BLANKETS"},
+            "headers": {"X-Vapi-Secret": "vapi_secret_123"},
+        }
+    )
+    assert scoped_inv["statusCode"] == 200
+    inv_items = json.loads(scoped_inv["body"])["items"]
+    assert len(inv_items) == 1
+    assert inv_items[0]["ngo_id"] == "NGO-A"
+
+    # 5. Exportable Vapi assistant config has multi-language Deepgram + strictly GET tools
+    cfg = get_vapi_assistant_config()
+    assert cfg["transcriber"]["language"] == "multi"
+    assert len(cfg["model"]["tools"]) >= 4
+    assert all(tool["method"] == "GET" for tool in cfg["model"]["tools"])
