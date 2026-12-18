@@ -293,13 +293,17 @@ export const api = {
       body: { phone_number: phoneNumber },
     });
   },
-  triggerVapiCall(token: string, language: "auto" | "en" | "hi" | "hinglish" = "auto") {
+  triggerVapiCall(
+    token: string,
+    language: "auto" | "en" | "hi" | "hinglish" = "auto",
+    consent: boolean = false
+  ) {
     return requestJson<{ status: string; called: boolean; mode: string; language?: string; message?: string }>(
       "/integrations/vapi/call",
       {
         method: "POST",
         token,
-        body: { consent: true, language },
+        body: { consent, consent_channel: "web_dashboard", language },
       }
     );
   },

@@ -125,11 +125,18 @@ def test_local_dev_http_server_smoke(monkeypatch):
             assert st == 200
             assert analytics["requests"]["total_requests"] == 3
 
-            # 6. Vapi read-only assistant summary over HTTP
+            # 6. Vapi read-only assistant summary over HTTP (with verified caller phone context)
+            from shared.db import get_table
+
+            get_table("WinterConnect_Users_local").update_item(
+                Key={"PK": "USER#vol-04", "SK": "META"},
+                UpdateExpression="SET whatsapp_number = :num, whatsapp_verified = :t",
+                ExpressionAttributeValues={":num": "+919811110004", ":t": True},
+            )
             st, vapi_sum = _http(
                 f"{base}/assistant/summary",
                 "GET",
-                headers={"X-Vapi-Secret": "local_dev_vapi_secret"},
+                headers={"X-Vapi-Secret": "local_dev_vapi_secret", "X-Customer-Phone": "+919811110004"},
             )
             assert st == 200
             assert vapi_sum["read_only"] is True

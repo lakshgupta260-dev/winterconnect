@@ -23,14 +23,25 @@ from shared.errors import (
     ValidationError,
 )
 from shared.logging_utils import log_event
-from shared.validation import optional_str
+from shared.validation import optional_str, validate_e164_phone
 
 _CONFIG_PATH = Path(__file__).resolve().parent / "vapi_assistant_config.json"
+VAPI_OUTBOUND_CALL_URL = "https://api.vapi.ai/call"
 
 
 def get_vapi_assistant_config() -> dict[str, Any]:
     """Load the exportable Vapi Assistant configuration & read-only tool definitions."""
     return json.loads(_CONFIG_PATH.read_text(encoding="utf-8"))
+
+
+def _get_header_ci(headers: dict[str, Any] | None, *names: str) -> str:
+    lowered = {n.lower() for n in names}
+    for k, v in (headers or {}).items():
+        if k.lower() in lowered and v is not None:
+            val = str(v).strip()
+            if val:
+                return val
+    return ""
 
 
 def verify_vapi_secret(headers: dict[str, Any]) -> None:
@@ -39,24 +50,32 @@ def verify_vapi_secret(headers: dict[str, Any]) -> None:
     if not expected or expected == "REPLACE_ME":
         raise AuthenticationError("Vapi service secret is not configured.")
 
-    provided = ""
-    for k, v in (headers or {}).items():
-        if k.lower() in {"x-vapi-secret", "x-vapi-signature"} and v:
-            provided = str(v).strip()
-            break
+    provided = _get_header_ci(headers, "x-vapi-secret", "x-vapi-signature")
     if not provided or not hmac.compare_digest(provided, expected):
         raise ForbiddenError("Invalid Vapi service secret.")
+
+
+def _get_verified_user_phone(user_item: dict[str, Any]) -> str | None:
+    """Return a verified E.164 phone number for outbound voice calls or None."""
+    if user_item.get("whatsapp_verified") is True and user_item.get("whatsapp_number"):
+        return str(user_item["whatsapp_number"])
+    if user_item.get("phone_verified") is True and user_item.get("phone_number"):
+        return str(user_item["phone_number"])
+    return None
 
 
 def _save_call_record(
     *,
     call_id: str,
     user_id: str,
+    role: str,
     ngo_id: str | None,
     recipient_phone: str,
     language: str,
     status: str,
     mode: str,
+    consent_channel: str,
+    consent_at: str,
 ) -> dict[str, Any]:
     now = utc_now_iso()
     item = {
@@ -64,8 +83,13 @@ def _save_call_record(
         "SK": "META",
         "call_id": call_id,
         "user_id": user_id,
+        "role": role,
         "ngo_id": ngo_id,
         "recipient_phone": recipient_phone,
+        "verified_phone": True,
+        "consent_confirmed": True,
+        "consent_channel": consent_channel,
+        "consent_at": consent_at,
         "language": language,
         "status": status,
         "mode": mode,
@@ -83,24 +107,29 @@ def initiate_vapi_call(
     actor: Actor,
     http_post: Callable[[str, dict[str, str], dict[str, Any]], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Verify consent, registered phone number, and permissions before calling Vapi outbound API."""
+    """Verify explicit consent, verified phone number, and active profile before calling Vapi POST /call."""
     if payload.get("consent") is not True:
         raise ValidationError("Explicit user consent (consent=true) is required before initiating an AI phone call.")
 
+    consent_channel = (optional_str(payload, "consent_channel", max_len=40) or "web_dashboard").lower()
     language = (optional_str(payload, "language", max_len=20) or "auto").lower()
     if language not in {"auto", "en", "hi", "hinglish"}:
         raise ValidationError("Supported languages are 'auto', 'en', 'hi', and 'hinglish'.")
 
-    user_item = get_table(settings.users_table).get_item(
+    raw_user = get_table(settings.users_table).get_item(
         Key={"PK": f"USER#{actor.user_id}", "SK": "META"}
     ).get("Item")
-    if not user_item or not user_item.get("active", True):
+    if not raw_user:
+        raise ForbiddenError("Active user profile is required for outbound calls.")
+    user_item = from_decimal(raw_user)
+    if not user_item.get("active", True):
         raise ForbiddenError("Active user profile is required for outbound calls.")
 
-    phone_number = user_item.get("whatsapp_number") if user_item.get("whatsapp_verified") else None
-    phone_number = phone_number or user_item.get("phone_number")
+    phone_number = _get_verified_user_phone(user_item)
     if not phone_number:
-        raise ValidationError("No registered phone number found on your account. Connect a phone number first.")
+        raise ValidationError(
+            "A verified phone number is required before initiating an AI phone call. Please verify via WhatsApp first."
+        )
 
     api_key = get_integration_secret("VAPI_API_KEY", "")
     assistant_id = get_integration_secret("VAPI_ASSISTANT_ID", "")
@@ -119,14 +148,14 @@ def initiate_vapi_call(
             "mode": "MOCKED_NO_CREDENTIALS",
             "recipient_phone": phone_number,
             "language": language,
+            "consent_confirmed": True,
             "message": "Vapi credentials are not configured yet; no live call was placed.",
         }
 
+    resolved_ngo_id = user_item.get("ngo_id") or actor.ngo_id or ""
     assistant_overrides: dict[str, Any] = {
         "variableValues": {
-            "user_id": actor.user_id,
-            "role": actor.role,
-            "ngo_id": actor.ngo_id or "",
+            "ngo_id": resolved_ngo_id,
             "language": language,
             "auto_language_switch": language == "auto",
             "supported_languages": "English, Hindi, Hinglish",
@@ -155,27 +184,38 @@ def initiate_vapi_call(
     }
 
     resp = post_json_with_retries(
-        "https://api.vapi.ai/call/phone",
+        VAPI_OUTBOUND_CALL_URL,
         req_headers,
         vapi_payload,
         service_name="Vapi",
         http_post=http_post,
     )
 
+    now = utc_now_iso()
     call_id = str(resp.get("id") or "")
     initial_status = str(resp.get("status") or "queued")
     if call_id:
         _save_call_record(
             call_id=call_id,
             user_id=actor.user_id,
-            ngo_id=actor.ngo_id,
-            recipient_phone=str(phone_number),
+            role=str(user_item.get("role") or actor.role).lower(),
+            ngo_id=resolved_ngo_id or None,
+            recipient_phone=phone_number,
             language=language,
             status=initial_status,
             mode="LIVE",
+            consent_channel=consent_channel,
+            consent_at=now,
         )
 
-    log_event("INFO", "vapi_call_initiated", user_id=actor.user_id, call_id=call_id, language=language)
+    log_event(
+        "INFO",
+        "vapi_call_initiated",
+        user_id=actor.user_id,
+        call_id=call_id,
+        language=language,
+        consent_channel=consent_channel,
+    )
     return {
         "status": "CALL_INITIATED",
         "call_status": initial_status,
@@ -183,7 +223,8 @@ def initiate_vapi_call(
         "mode": "LIVE",
         "call_id": call_id,
         "language": language,
-        "initiated_at": utc_now_iso(),
+        "consent_confirmed": True,
+        "initiated_at": now,
     }
 
 
@@ -265,25 +306,67 @@ def get_vapi_call_status(call_id: str, *, actor: Actor) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# Strictly Read-Only Assistant Query Services (Authorization-Scoped)
+# Strictly Read-Only Assistant Query Services (Trusted Call Context Auth)
 # ---------------------------------------------------------------------------
 
-def _resolve_authorized_volunteer(volunteer_id: str) -> dict[str, Any]:
-    """Ensure volunteer_id refers to an active volunteer in UsersTable."""
-    vid = volunteer_id.strip()
-    raw = get_table(settings.users_table).get_item(
-        Key={"PK": f"USER#{vid}", "SK": "META"}
-    ).get("Item")
-    if not raw:
-        raise ForbiddenError("Volunteer is not registered on WinterConnect.")
-    user = from_decimal(raw)
-    if not user.get("active", True) or str(user.get("role", "")).lower() != "volunteer":
-        raise ForbiddenError("Only active volunteers may access assistant field tools.")
-    return user
+def resolve_trusted_call_actor(
+    headers: dict[str, Any],
+    query_params: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Derive active caller & NGO identity exclusively from server-trusted Vapi call context."""
+    for untrusted_key in ("volunteer_id", "user_id", "ngo_id"):
+        if (query_params or {}).get(untrusted_key):
+            raise ForbiddenError(
+                "Caller and NGO identity cannot be supplied via query parameters; trusted Vapi call context is required."
+            )
+
+    call_id = _get_header_ci(headers, "x-call-id", "x-vapi-call-id")
+    if call_id and "{{" not in call_id:
+        raw_call = get_table(settings.system_control_table).get_item(
+            Key={"PK": f"VAPI_CALL#{call_id}", "SK": "META"}
+        ).get("Item")
+        if not raw_call:
+            raise ForbiddenError("Unknown or expired Vapi call context.")
+        call_rec = from_decimal(raw_call)
+        if str(call_rec.get("status") or "").lower() in {"failed", "error", "rejected"}:
+            raise ForbiddenError("Call context is no longer active.")
+
+        uid = str(call_rec.get("user_id") or "").strip()
+        raw_user = get_table(settings.users_table).get_item(
+            Key={"PK": f"USER#{uid}", "SK": "META"}
+        ).get("Item")
+        if not raw_user:
+            raise ForbiddenError("Caller profile is no longer registered.")
+        user = from_decimal(raw_user)
+        if not user.get("active", True):
+            raise ForbiddenError("Caller account is inactive.")
+        verified_phone = _get_verified_user_phone(user)
+        if not verified_phone or verified_phone != call_rec.get("recipient_phone"):
+            raise ForbiddenError("Caller phone verification state is invalid for this call.")
+        return user
+
+    customer_phone = _get_header_ci(headers, "x-customer-phone", "x-caller-phone")
+    if customer_phone and "{{" not in customer_phone:
+        cleaned = customer_phone if customer_phone.startswith("+") else f"+{customer_phone}"
+        try:
+            e164 = validate_e164_phone(cleaned, field="phone_number")
+        except ValidationError as exc:
+            raise ForbiddenError("Invalid caller phone header.") from exc
+
+        resp = get_table(settings.users_table).query(
+            IndexName="GSI1_WhatsAppLookup",
+            KeyConditionExpression=Key("whatsapp_number").eq(e164),
+        )
+        for user in from_decimal(resp.get("Items", [])):
+            if user.get("whatsapp_verified") is True and user.get("active", True):
+                return user
+        raise ForbiddenError("Caller phone number is not verified on WinterConnect.")
+
+    raise ForbiddenError("Trusted Vapi call context (X-Call-Id or verified X-Customer-Phone) is required.")
 
 
-def assistant_get_summary() -> dict[str, Any]:
-    """Read-only operational summary across requests, inventory, and deliveries."""
+def assistant_get_summary(*, caller: dict[str, Any]) -> dict[str, Any]:
+    """Read-only operational summary for an authenticated active Vapi call."""
     req_table = get_table(settings.requests_table)
     urgent_resp = req_table.query(
         IndexName="GSI1_StatusPriority",
@@ -299,6 +382,7 @@ def assistant_get_summary() -> dict[str, Any]:
     app_count = approved_resp.get("Count", 0)
     return {
         "read_only": True,
+        "ngo_id": caller.get("ngo_id"),
         "critical_under_review_count": crit_count,
         "approved_awaiting_allocation_count": app_count,
         "spoken_summary": (
@@ -309,15 +393,18 @@ def assistant_get_summary() -> dict[str, Any]:
     }
 
 
-def assistant_get_request(request_id: str, *, volunteer_id: str | None = None) -> dict[str, Any]:
-    """Read-only sanitized request status for Vapi voice assistant."""
-    vol = _resolve_authorized_volunteer(volunteer_id) if volunteer_id else None
+def assistant_get_request(request_id: str, *, caller: dict[str, Any]) -> dict[str, Any]:
+    """Read-only sanitized request status strictly scoped to the caller's NGO."""
+    caller_ngo = caller.get("ngo_id")
+    if not caller_ngo:
+        raise ForbiddenError("Caller is not linked to an NGO.")
+
     req = get_request_meta(request_id.strip().upper())
     if not req:
         raise NotFoundError(f"Request '{request_id}' not found.")
 
-    if vol and req.get("assigned_ngo_id") and req["assigned_ngo_id"] != vol.get("ngo_id"):
-        raise ForbiddenError("Volunteer cannot query requests assigned to another NGO.")
+    if req.get("assigned_ngo_id") and req["assigned_ngo_id"] != caller_ngo:
+        raise ForbiddenError("Caller cannot query requests assigned to another NGO.")
 
     status = req["status"]
     label = PUBLIC_STATUS_LABELS.get(status, status)
@@ -340,44 +427,21 @@ def assistant_get_request(request_id: str, *, volunteer_id: str | None = None) -
     }
 
 
-def assistant_get_inventory(
-    category: str | None = None,
-    *,
-    volunteer_id: str | None = None,
-    ngo_id: str | None = None,
-) -> dict[str, Any]:
-    """Read-only inventory availability summary scoped to the caller's permitted NGO."""
-    table = get_table(settings.inventory_table)
-    scoped_ngo = ngo_id.strip() if ngo_id else None
-    if volunteer_id:
-        vol = _resolve_authorized_volunteer(volunteer_id)
-        scoped_ngo = vol.get("ngo_id")
-        if not scoped_ngo:
-            raise ForbiddenError("Volunteer is not linked to an NGO.")
+def assistant_get_inventory(category: str | None = None, *, caller: dict[str, Any]) -> dict[str, Any]:
+    """Read-only inventory availability summary strictly scoped to the caller's permitted NGO."""
+    scoped_ngo = caller.get("ngo_id")
+    if not scoped_ngo:
+        raise ForbiddenError("Caller is not linked to an NGO.")
 
-    if scoped_ngo:
-        resp = table.query(
-            IndexName="GSI2_NgoInventory",
-            KeyConditionExpression=Key("ngo_id").eq(scoped_ngo),
-        )
-        items = from_decimal(resp.get("Items", []))
-        if category:
-            norm_cat = category.strip().upper()
-            items = [i for i in items if i.get("category") == norm_cat]
-    elif category:
-        resp = table.query(
-            IndexName="GSI1_CategoryAvailable",
-            KeyConditionExpression=Key("category").eq(category.strip().upper()),
-        )
-        items = from_decimal(resp.get("Items", []))
-    else:
-        items = []
-        for cat in ("BLANKETS", "WARM_CLOTHES", "FOOD", "TEMPORARY_SHELTER", "OTHER"):
-            r = table.query(
-                IndexName="GSI1_CategoryAvailable",
-                KeyConditionExpression=Key("category").eq(cat),
-            )
-            items.extend(from_decimal(r.get("Items", [])))
+    table = get_table(settings.inventory_table)
+    resp = table.query(
+        IndexName="GSI2_NgoInventory",
+        KeyConditionExpression=Key("ngo_id").eq(scoped_ngo),
+    )
+    items = from_decimal(resp.get("Items", []))
+    if category and category.strip() and "{{" not in category:
+        norm_cat = category.strip().upper()
+        items = [i for i in items if i.get("category") == norm_cat]
 
     summary_items = [
         {
@@ -399,16 +463,19 @@ def assistant_get_inventory(
     }
 
 
-def assistant_get_deliveries(volunteer_id: str | None = None) -> dict[str, Any]:
-    """Read-only pending/active delivery summary strictly scoped to the authorized volunteer."""
-    if not volunteer_id or not volunteer_id.strip():
-        raise ValidationError("Query parameter 'volunteer_id' is required for assistant delivery lookup.")
+def _require_volunteer_caller(caller: dict[str, Any]) -> str:
+    if str(caller.get("role", "")).lower() != "volunteer":
+        raise ForbiddenError("Only active volunteers may access assigned delivery tools.")
+    return str(caller["user_id"])
 
-    vol = _resolve_authorized_volunteer(volunteer_id)
+
+def assistant_get_deliveries(*, caller: dict[str, Any]) -> dict[str, Any]:
+    """Read-only pending/active delivery summary strictly scoped to the authenticated call's volunteer."""
+    volunteer_id = _require_volunteer_caller(caller)
     table = get_table(settings.deliveries_table)
     resp = table.query(
         IndexName="GSI1_VolunteerDeliveries",
-        KeyConditionExpression=Key("volunteer_id").eq(vol["user_id"]),
+        KeyConditionExpression=Key("volunteer_id").eq(volunteer_id),
     )
     items = from_decimal(resp.get("Items", []))
 
@@ -426,18 +493,15 @@ def assistant_get_deliveries(volunteer_id: str | None = None) -> dict[str, Any]:
     ]
     return {
         "read_only": True,
-        "volunteer_id": vol["user_id"],
+        "volunteer_id": volunteer_id,
         "deliveries": deliveries,
         "spoken_summary": f"You have {len(deliveries)} assigned delivery record(s).",
     }
 
 
-def assistant_get_delivery_detail(delivery_id: str, *, volunteer_id: str | None = None) -> dict[str, Any]:
-    """Read-only safe delivery instructions for one delivery assigned to the authorized volunteer."""
-    if not volunteer_id or not volunteer_id.strip():
-        raise ValidationError("Query parameter 'volunteer_id' is required for delivery details.")
-
-    vol = _resolve_authorized_volunteer(volunteer_id)
+def assistant_get_delivery_detail(delivery_id: str, *, caller: dict[str, Any]) -> dict[str, Any]:
+    """Read-only safe delivery instructions for one delivery assigned to the authenticated call's volunteer."""
+    volunteer_id = _require_volunteer_caller(caller)
     norm_id = delivery_id.strip().upper()
     raw = get_table(settings.deliveries_table).get_item(
         Key={"PK": f"DELIV#{norm_id}", "SK": "META"}
@@ -446,7 +510,7 @@ def assistant_get_delivery_detail(delivery_id: str, *, volunteer_id: str | None 
         raise NotFoundError(f"Delivery '{delivery_id}' not found.")
 
     deliv = from_decimal(raw)
-    if deliv.get("volunteer_id") != vol["user_id"]:
+    if deliv.get("volunteer_id") != volunteer_id:
         raise ForbiddenError("Volunteers can only inspect deliveries assigned to them.")
 
     return {
@@ -454,15 +518,14 @@ def assistant_get_delivery_detail(delivery_id: str, *, volunteer_id: str | None 
         "delivery_id": deliv["delivery_id"],
         "request_id": deliv["request_id"],
         "category": deliv.get("category"),
-        "quantity": deliv.get("quantity"),
+        "quantity": deliv["quantity"],
         "status": deliv["status"],
         "pickup_instructions": deliv.get("pickup_instructions"),
         "dropoff_location": deliv.get("dropoff_location"),
         "dropoff_landmark": deliv.get("dropoff_landmark"),
         "recipient_confirmation_status": deliv.get("recipient_confirmation_status", "UNCONFIRMED"),
         "spoken_summary": (
-            f"Delivery {deliv['delivery_id']} is {deliv['status']} for {deliv.get('quantity')} "
-            f"{str(deliv.get('category', '')).lower()}. Pickup at {deliv.get('pickup_instructions')}. "
-            f"Drop-off at {deliv.get('dropoff_location')}."
+            f"Delivery {deliv['delivery_id']} is currently {deliv['status']} for {deliv['quantity']} "
+            f"{str(deliv.get('category') or 'items').lower()} to {deliv.get('dropoff_location')}."
         ),
     }

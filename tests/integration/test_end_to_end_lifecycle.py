@@ -16,6 +16,7 @@ from deliveries.handler import (
     list_demand_changes_handler,
     list_ngo_deliveries_handler,
     list_ngo_volunteers_handler,
+    transition_delivery_handler,
 )
 from integrations.handler import (
     assistant_readonly_handler,
@@ -158,34 +159,28 @@ def test_full_end_to_end_request_to_whatsapp_delivery_vapi_and_confirmation(aws_
     deliv_id = asg["delivery"]["delivery_id"]
     conf_code = asg["confirmation_code"]
 
-    # 7. Volunteer uses Meta WhatsApp webhook to inspect DETAILS and progress delivery to DELIVERED
-    for idx, cmd_text in enumerate(
-        (
-            f"DETAILS {deliv_id}",
-            f"STATUS {deliv_id} PICKED_UP",
-            f"STATUS {deliv_id} OUT_FOR_DELIVERY",
-            f"STATUS {deliv_id} DELIVERED",
-        ),
-        start=1,
-    ):
-        raw = json.dumps(
-            {"entry": [{"changes": [{"value": {"messages": [{"id": f"wamid.e2e.{idx}", "from": "919811112222", "text": {"body": cmd_text}}]}}]}]}
-        )
-        hook_resp = meta_webhook_handler(
-            {"httpMethod": "POST", "headers": {"X-Hub-Signature-256": _sign_meta("e2e_meta_secret", raw)}, "body": raw}
-        )
-        assert hook_resp["statusCode"] == 200
-        outcome = json.loads(hook_resp["body"])["processed"][0]["outcome"]
-        expected_outcome = "DETAILS_FETCHED" if idx == 1 else "STATUS_UPDATED"
-        assert outcome == expected_outcome
+    # 7. Volunteer uses Meta WhatsApp webhook to inspect DETAILS (read-only) and progresses delivery via API
+    raw_det = json.dumps(
+        {"entry": [{"changes": [{"value": {"messages": [{"id": "wamid.e2e.1", "from": "919811112222", "text": {"body": f"DETAILS {deliv_id}"}}]}}]}]}
+    )
+    hook_resp = meta_webhook_handler(
+        {"httpMethod": "POST", "headers": {"X-Hub-Signature-256": _sign_meta("e2e_meta_secret", raw_det)}, "body": raw_det}
+    )
+    assert hook_resp["statusCode"] == 200
+    assert json.loads(hook_resp["body"])["processed"][0]["outcome"] == "DETAILS_FETCHED"
 
-    # 8. Vapi read-only assistant inspects live deliveries and request status
+    for next_status in ("PICKED_UP", "OUT_FOR_DELIVERY", "DELIVERED"):
+        tr_resp = transition_delivery_handler(
+            _auth("vol-1", "volunteer", body={"status": next_status}, path_params={"id": deliv_id})
+        )
+        assert tr_resp["statusCode"] == 200
+
+    # 8. Vapi read-only assistant inspects live deliveries via trusted verified phone context
     vapi_delivs = assistant_readonly_handler(
         {
             "httpMethod": "GET",
             "resource": "/assistant/deliveries",
-            "queryStringParameters": {"volunteer_id": "vol-1"},
-            "headers": {"X-Vapi-Secret": "e2e_vapi_secret"},
+            "headers": {"X-Vapi-Secret": "e2e_vapi_secret", "X-Customer-Phone": "+919811112222"},
         }
     )
     assert vapi_delivs["statusCode"] == 200

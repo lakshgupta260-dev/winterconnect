@@ -148,7 +148,10 @@ ROUTES: list[tuple[str, re.Pattern[str], HandlerFn, str]] = [
 class LocalApiHandler(BaseHTTPRequestHandler):
     def _send_cors_headers(self) -> None:
         self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type,Authorization,Idempotency-Key,X-Vapi-Secret")
+        self.send_header(
+            "Access-Control-Allow-Headers",
+            "Content-Type,Authorization,Idempotency-Key,X-Vapi-Secret,X-Call-Id,X-Customer-Phone",
+        )
         self.send_header("Access-Control-Allow-Methods", "GET,POST,PATCH,PUT,DELETE,OPTIONS")
 
     def do_OPTIONS(self) -> None:  # noqa: N802

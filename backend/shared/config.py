@@ -73,6 +73,10 @@ class Settings:
     def integration_secret_arn(self) -> str:
         return os.environ.get("INTEGRATION_SECRET_ARN", "")
 
+    @property
+    def meta_graph_api_version(self) -> str:
+        return os.environ.get("META_GRAPH_API_VERSION", "v22.0")
+
 
 settings = Settings()
 

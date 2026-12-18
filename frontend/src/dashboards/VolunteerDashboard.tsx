@@ -24,6 +24,7 @@ export function VolunteerDashboard({ user }: { user: AuthUser }) {
   const [phoneDigits, setPhoneDigits] = useState("");
   const [waLinkStatus, setWaLinkStatus] = useState<"UNLINKED" | "PENDING" | "CONNECTED">("UNLINKED");
   const [linkedPhone, setLinkedPhone] = useState<string | null>(null);
+  const [vapiConsent, setVapiConsent] = useState(false);
 
   // Action-level busy lock so buttons show spinners and prevent double submits
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -205,11 +206,19 @@ export function VolunteerDashboard({ user }: { user: AuthUser }) {
   }
 
   async function handleTriggerVapi() {
+    if (waLinkStatus !== "CONNECTED") {
+      setErr("Please link and verify your WhatsApp phone number before requesting an AI call.");
+      return;
+    }
+    if (!vapiConsent) {
+      setErr("Please confirm explicit consent before initiating an AI phone call.");
+      return;
+    }
     setBusyKey("vapi:call");
     setErr(null);
     setMsg(null);
     try {
-      const res = await api.triggerVapiCall(user.idToken, "auto");
+      const res = await api.triggerVapiCall(user.idToken, "auto", true);
       setMsg(
         res.called
           ? "AI Phone Assistant call initiated (Auto Hindi ↔ English Voice)."
@@ -513,19 +522,33 @@ export function VolunteerDashboard({ user }: { user: AuthUser }) {
                     Verified Call Destination
                   </div>
                   <div className="mt-0.5 font-semibold text-slate-900 dark:text-white">
-                    {linkedPhone || (phoneDigits ? normalizePhoneInput(phoneDigits) : "Link your WhatsApp / phone first")}
+                    {waLinkStatus === "CONNECTED" && linkedPhone
+                      ? linkedPhone
+                      : "Verify your WhatsApp number first"}
                   </div>
                   <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
                     Speak naturally in English, Hindi, or Hinglish—Vapi switches languages automatically mid-call.
                   </p>
                 </div>
+
+                <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs text-slate-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={vapiConsent}
+                    onChange={(e) => setVapiConsent(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+                  />
+                  <span>
+                    I explicitly consent to receive an automated read-only AI voice call on my verified phone number.
+                  </span>
+                </label>
               </div>
 
               <button
                 type="button"
-                disabled={busyKey !== null}
+                disabled={busyKey !== null || waLinkStatus !== "CONNECTED" || !vapiConsent}
                 onClick={handleTriggerVapi}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-sky-700 px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-white hover:bg-sky-800 disabled:opacity-50 dark:bg-sky-600 dark:hover:bg-sky-500"
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-sky-700 px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-white hover:bg-sky-800 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-sky-600 dark:hover:bg-sky-500"
               >
                 {busyKey === "vapi:call" ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />

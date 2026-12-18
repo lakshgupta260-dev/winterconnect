@@ -188,9 +188,26 @@ def test_inventory_lifecycle_ledger_negative_guard_and_vapi_inventory(aws_mock, 
     assert movs["count"] == 2
     assert verify_reconciliation_invariant(get_inventory_item(inv_id))
 
-    # Side-by-side Vapi read-only /assistant/inventory reflects live inventory
+    # Side-by-side Vapi read-only /assistant/inventory enforces trusted call context & NGO scoping
+    get_table("WinterConnect_Users_test").put_item(
+        Item={
+            "PK": "USER#vol-a",
+            "SK": "META",
+            "user_id": "vol-a",
+            "role": "volunteer",
+            "ngo_id": "NGO-A",
+            "name": "Vol A",
+            "active": True,
+            "whatsapp_number": "+919877777771",
+            "whatsapp_verified": True,
+        }
+    )
     vapi_inv = assistant_readonly_handler(
-        {"httpMethod": "GET", "resource": "/assistant/inventory", "headers": {"X-Vapi-Secret": "vapi_sec"}}
+        {
+            "httpMethod": "GET",
+            "resource": "/assistant/inventory",
+            "headers": {"X-Vapi-Secret": "vapi_sec", "X-Customer-Phone": "+919877777771"},
+        }
     )
     assert vapi_inv["statusCode"] == 200
     assert json.loads(vapi_inv["body"])["items"][0]["qty_available"] == 40

@@ -884,6 +884,8 @@ Resources:
             TableName: !Ref DeliveriesTable
         - DynamoDBReadPolicy:
             TableName: !Ref UsersTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref SystemControlTable
         - AWSSecretsManagerGetSecretValuePolicy:
             SecretArn: !Ref IntegrationSecrets
       Events:

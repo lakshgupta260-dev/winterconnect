@@ -19,6 +19,7 @@ from integrations.vapi import (
     get_vapi_call_status,
     handle_vapi_webhook,
     initiate_vapi_call,
+    resolve_trusted_call_actor,
     verify_vapi_secret,
 )
 from shared.auth import require_actor
@@ -114,31 +115,26 @@ def assistant_readonly_handler(event: dict[str, Any], _context: Any = None) -> d
             },
         )
     try:
-        verify_vapi_secret(event.get("headers") or {})
+        headers = event.get("headers") or {}
+        verify_vapi_secret(headers)
         resource = str(event.get("resource") or event.get("path") or "")
         path_params = event.get("pathParameters") or {}
         qs = event.get("queryStringParameters") or {}
-        volunteer_id = qs.get("volunteer_id")
+        caller = resolve_trusted_call_actor(headers, qs)
 
         if resource.endswith("/summary"):
-            return ok(assistant_get_summary())
+            return ok(assistant_get_summary(caller=caller))
         if "/requests/" in resource or (path_params.get("id") and "/deliveries/" not in resource):
             req_id = path_params.get("id")
             if not req_id:
                 raise ValidationError("Request ID is required.")
-            return ok(assistant_get_request(req_id, volunteer_id=volunteer_id))
+            return ok(assistant_get_request(req_id, caller=caller))
         if "/deliveries/" in resource and path_params.get("id"):
-            return ok(assistant_get_delivery_detail(path_params["id"], volunteer_id=volunteer_id))
+            return ok(assistant_get_delivery_detail(path_params["id"], caller=caller))
         if resource.endswith("/inventory"):
-            return ok(
-                assistant_get_inventory(
-                    category=qs.get("category"),
-                    volunteer_id=volunteer_id,
-                    ngo_id=qs.get("ngo_id"),
-                )
-            )
+            return ok(assistant_get_inventory(category=qs.get("category"), caller=caller))
         if resource.endswith("/deliveries"):
-            return ok(assistant_get_deliveries(volunteer_id=volunteer_id))
+            return ok(assistant_get_deliveries(caller=caller))
 
         raise ValidationError("Unknown assistant resource.")
     except Exception as exc:  # noqa: BLE001

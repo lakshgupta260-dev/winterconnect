@@ -1,10 +1,11 @@
-"""Meta WhatsApp Cloud API integration: interactive account linking, signed webhooks, and deduplication."""
+"""Meta WhatsApp Cloud API integration: template/interactive account linking, signed webhooks, and retry-safe deduplication."""
 
 from __future__ import annotations
 
 import hashlib
 import hmac
 import json
+import re
 import secrets
 import time
 from datetime import datetime, timedelta, timezone
@@ -13,7 +14,7 @@ from typing import Any, Callable
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
-from deliveries.service import get_delivery_detail, transition_delivery_status
+from deliveries.service import get_delivery_detail
 from integrations._http import post_json_with_retries
 from integrations.vapi import initiate_vapi_call
 from shared.auth import Actor
@@ -36,6 +37,14 @@ INTERACTIVE_MENU_BUTTONS: list[tuple[str, str]] = [
     ("MENU_CALL_AI", "Call AI Assistant"),
 ]
 
+CALL_CONSENT_BUTTONS: list[tuple[str, str]] = [
+    ("CALL_AI_CONFIRM", "Confirm AI Call"),
+    ("CALL_AI_CANCEL", "Cancel"),
+]
+
+_GRAPH_VERSION_RE = re.compile(r"^v\d+\.\d+$")
+_WEBHOOK_LEASE_SECONDS = 60
+
 
 def _hash_token(token: str) -> str:
     return hashlib.sha256(token.strip().encode("utf-8")).hexdigest()
@@ -46,6 +55,18 @@ def _normalize_e164(raw_phone: str) -> str:
     if not cleaned.startswith("+"):
         cleaned = f"+{cleaned}"
     return validate_e164_phone(cleaned, field="phone_number")
+
+
+def _get_meta_graph_api_version() -> str:
+    """Resolve and validate configurable Meta Graph API version (defaults to v22.0)."""
+    raw = get_integration_secret("META_GRAPH_API_VERSION", "").strip()
+    if not raw or raw.startswith("REPLACE_"):
+        raw = (settings.meta_graph_api_version or "v22.0").strip()
+    if not raw.startswith("v"):
+        raw = f"v{raw}"
+    if not _GRAPH_VERSION_RE.match(raw):
+        raise ValidationError(f"Invalid META_GRAPH_API_VERSION '{raw}'. Expected format like 'v22.0'.")
+    return raw
 
 
 def _send_whatsapp_payload(
@@ -60,7 +81,8 @@ def _send_whatsapp_payload(
     if not token or not phone_id or token == "REPLACE_ME" or phone_id == "REPLACE_ME":
         return {"sent": False, "mode": "MOCKED_NO_CREDENTIALS", "to": to_e164, "payload": body_fields}
 
-    url = f"https://graph.facebook.com/v20.0/{phone_id}/messages"
+    api_version = _get_meta_graph_api_version()
+    url = f"https://graph.facebook.com/{api_version}/{phone_id}/messages"
     payload = {
         "messaging_product": "whatsapp",
         "to": to_e164.lstrip("+"),
@@ -78,7 +100,13 @@ def _send_whatsapp_payload(
         service_name="Meta WhatsApp",
         http_post=http_post,
     )
-    return {"sent": True, "mode": "LIVE", "response": resp, "payload": payload}
+    return {
+        "sent": True,
+        "mode": "LIVE",
+        "api_version": api_version,
+        "response": resp,
+        "payload": payload,
+    }
 
 
 def send_whatsapp_text(
@@ -127,6 +155,45 @@ def send_whatsapp_interactive_buttons(
     )
 
 
+def send_whatsapp_link_template(
+    to_e164: str,
+    *,
+    template_name: str,
+    language_code: str = "en",
+    volunteer_name: str,
+    link_payload: str,
+    http_post: Callable[[str, dict[str, str], dict[str, Any]], dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Send an approved Meta Cloud API template message with Quick Reply linking payloads."""
+    template_obj: dict[str, Any] = {
+        "name": template_name,
+        "language": {"code": language_code or "en"},
+        "components": [
+            {
+                "type": "body",
+                "parameters": [{"type": "text", "text": (volunteer_name or "Volunteer")[:60]}],
+            },
+            {
+                "type": "button",
+                "sub_type": "quick_reply",
+                "index": "0",
+                "parameters": [{"type": "payload", "payload": link_payload}],
+            },
+            {
+                "type": "button",
+                "sub_type": "quick_reply",
+                "index": "1",
+                "parameters": [{"type": "payload", "payload": "LINK_CANCEL"}],
+            },
+        ],
+    }
+    return _send_whatsapp_payload(
+        to_e164,
+        {"type": "template", "template": template_obj},
+        http_post=http_post,
+    )
+
+
 def send_volunteer_interactive_menu(
     to_e164: str,
     *,
@@ -149,13 +216,43 @@ def send_volunteer_interactive_menu(
     )
 
 
+def send_call_consent_prompt(
+    to_e164: str,
+    *,
+    http_post: Callable[[str, dict[str, str], dict[str, Any]], dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Ask the verified volunteer for explicit consent before placing an outbound AI voice call."""
+    return send_whatsapp_interactive_buttons(
+        to_e164,
+        header_text="Confirm AI Voice Call",
+        body_text=(
+            f"Do you consent to receive an automated read-only AI voice call at {to_e164}? "
+            "Tap Confirm AI Call to start."
+        ),
+        buttons=CALL_CONSENT_BUTTONS,
+        footer_text="Auto Hindi / English / Hinglish",
+        http_post=http_post,
+    )
+
+
+def _rollback_pending_link(users_table: Any, user_id: str) -> None:
+    users_table.update_item(
+        Key={"PK": f"USER#{user_id}", "SK": "META"},
+        UpdateExpression=(
+            "SET whatsapp_link_status = :unlinked, updated_at = :ts "
+            "REMOVE pending_whatsapp_number, whatsapp_link_token_hash, whatsapp_link_expires_at"
+        ),
+        ExpressionAttributeValues={":unlinked": "UNLINKED", ":ts": utc_now_iso()},
+    )
+
+
 def start_whatsapp_connect(
     payload: dict[str, Any],
     *,
     actor: Actor,
     http_post: Callable[[str, dict[str, str], dict[str, Any]], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Initiate zero-OTP interactive WhatsApp linking (remains PENDING until WhatsApp reply)."""
+    """Initiate zero-OTP WhatsApp linking via approved template (or session interactive fallback)."""
     if actor.role != "volunteer":
         raise ForbiddenError("Only authenticated volunteers can connect a WhatsApp number.")
 
@@ -176,6 +273,7 @@ def start_whatsapp_connect(
             raise ConflictError("This WhatsApp number is already linked to another volunteer account.")
 
     link_token = secrets.token_urlsafe(18)
+    link_payload = f"LINK:{actor.user_id}:{link_token}"
     expires_at = (datetime.now(timezone.utc) + timedelta(minutes=15)).isoformat()
     now = utc_now_iso()
 
@@ -198,34 +296,54 @@ def start_whatsapp_connect(
         },
     )
 
+    template_name = get_integration_secret("META_LINK_TEMPLATE_NAME", "").strip()
+    template_lang = get_integration_secret("META_LINK_TEMPLATE_LANGUAGE", "en").strip() or "en"
+    use_template = bool(template_name and not template_name.startswith("REPLACE_"))
+
     try:
-        delivery = send_whatsapp_interactive_buttons(
-            phone,
-            header_text="WinterConnect Account Link",
-            body_text=(
-                f"Hi {actor.name}, tap Confirm & Link below to connect this WhatsApp number "
-                "to your WinterConnect volunteer profile."
-            ),
-            buttons=[
-                (f"LINK:{actor.user_id}:{link_token}", "Confirm & Link"),
-                ("LINK_CANCEL", "Ignore"),
-            ],
-            footer_text="Link expires in 15 minutes",
-            http_post=http_post,
-        )
-    except ExternalServiceError:
-        # Roll back pending state if Meta rejected/failed the outbound message
-        users_table.update_item(
-            Key={"PK": f"USER#{actor.user_id}", "SK": "META"},
-            UpdateExpression=(
-                "SET whatsapp_link_status = :unlinked, updated_at = :ts "
-                "REMOVE pending_whatsapp_number, whatsapp_link_token_hash, whatsapp_link_expires_at"
-            ),
-            ExpressionAttributeValues={":unlinked": "UNLINKED", ":ts": utc_now_iso()},
-        )
+        if use_template:
+            delivery = send_whatsapp_link_template(
+                phone,
+                template_name=template_name,
+                language_code=template_lang,
+                volunteer_name=actor.name,
+                link_payload=link_payload,
+                http_post=http_post,
+            )
+            link_message_type = "template"
+        else:
+            delivery = send_whatsapp_interactive_buttons(
+                phone,
+                header_text="WinterConnect Account Link",
+                body_text=(
+                    f"Hi {actor.name}, tap Confirm & Link below to connect this WhatsApp number "
+                    "to your WinterConnect volunteer profile."
+                ),
+                buttons=[
+                    (link_payload, "Confirm & Link"),
+                    ("LINK_CANCEL", "Ignore"),
+                ],
+                footer_text="Link expires in 15 minutes",
+                http_post=http_post,
+            )
+            link_message_type = "interactive"
+    except ExternalServiceError as exc:
+        _rollback_pending_link(users_table, actor.user_id)
+        err_lower = exc.message.lower()
+        if not use_template and ("131047" in err_lower or "re-engagement" in err_lower or "24 hour" in err_lower):
+            raise ExternalServiceError(
+                "Meta requires an approved template (META_LINK_TEMPLATE_NAME) for initial outbound messages outside the 24-hour session window.",
+                details=exc.details,
+            ) from exc
         raise
 
-    log_event("INFO", "whatsapp_interactive_link_sent", user_id=actor.user_id, mode=delivery["mode"])
+    log_event(
+        "INFO",
+        "whatsapp_interactive_link_sent",
+        user_id=actor.user_id,
+        mode=delivery["mode"],
+        link_message_type=link_message_type,
+    )
     return {
         "status": "PENDING_CONNECTION",
         "phone_number": phone,
@@ -233,7 +351,8 @@ def start_whatsapp_connect(
         "whatsapp_link_status": "PENDING",
         "expires_at": expires_at,
         "delivery_mode": delivery["mode"],
-        "message": "Interactive confirmation sent on WhatsApp. Tap 'Confirm & Link' in WhatsApp to activate.",
+        "link_message_type": link_message_type,
+        "message": "Confirmation sent on WhatsApp. Tap 'Confirm & Link' in WhatsApp to activate.",
     }
 
 
@@ -242,7 +361,7 @@ def verify_whatsapp_connect(_payload: dict[str, Any], *, actor: Actor) -> dict[s
     if actor.role != "volunteer":
         raise ForbiddenError("Only authenticated volunteers can connect a WhatsApp number.")
     raise ValidationError(
-        "OTP verification is disabled. Tap 'Confirm & Link' in your WhatsApp interactive message to finish linking."
+        "OTP verification is disabled. Tap 'Confirm & Link' in your WhatsApp confirmation message to finish linking."
     )
 
 
@@ -283,26 +402,67 @@ def verify_meta_signature(raw_body: str, headers: dict[str, Any]) -> None:
         raise ForbiddenError("Invalid Meta webhook signature.")
 
 
-def _claim_webhook_event(event_id: str) -> bool:
-    """Return True if event_id is newly claimed; False if duplicate."""
-    ttl_epoch = int(time.time()) + 7 * 86400
+def _claim_webhook_event(event_id: str, *, lease_seconds: int = _WEBHOOK_LEASE_SECONDS) -> bool:
+    """Claim an event for processing; allows safe retry if prior attempt failed or lease expired."""
+    now_epoch = int(time.time())
+    lease_expires = now_epoch + lease_seconds
+    ttl_epoch = now_epoch + 7 * 86400
     try:
-        get_table(settings.system_control_table).put_item(
-            Item={
-                "PK": f"WEBHOOK#META#{event_id}",
-                "SK": "META",
-                "event_id": event_id,
-                "provider": "META",
-                "processed_at": utc_now_iso(),
-                "ttl": ttl_epoch,
+        get_table(settings.system_control_table).update_item(
+            Key={"PK": f"WEBHOOK#META#{event_id}", "SK": "META"},
+            UpdateExpression=(
+                "SET event_id = :eid, provider = :prov, #st = :processing, "
+                "claimed_at = :ts, lease_expires_at = :lease, #ttl = :ttl "
+                "REMOVE last_error, failed_at"
+            ),
+            ConditionExpression=(
+                "attribute_not_exists(PK) OR #st = :failed OR "
+                "(#st = :processing AND lease_expires_at < :now_epoch)"
+            ),
+            ExpressionAttributeNames={"#st": "status", "#ttl": "ttl"},
+            ExpressionAttributeValues={
+                ":eid": event_id,
+                ":prov": "META",
+                ":processing": "PROCESSING",
+                ":failed": "FAILED",
+                ":ts": utc_now_iso(),
+                ":lease": lease_expires,
+                ":now_epoch": now_epoch,
+                ":ttl": ttl_epoch,
             },
-            ConditionExpression="attribute_not_exists(PK)",
         )
         return True
     except ClientError as exc:
         if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
             return False
         raise
+
+
+def _mark_webhook_event_processed(event_id: str) -> None:
+    """Finalize webhook event as PROCESSED so future replays are deduplicated."""
+    get_table(settings.system_control_table).update_item(
+        Key={"PK": f"WEBHOOK#META#{event_id}", "SK": "META"},
+        UpdateExpression="SET #st = :processed, processed_at = :ts REMOVE lease_expires_at, last_error, failed_at",
+        ExpressionAttributeNames={"#st": "status"},
+        ExpressionAttributeValues={":processed": "PROCESSED", ":ts": utc_now_iso()},
+    )
+
+
+def _mark_webhook_event_failed(event_id: str, *, error: str) -> None:
+    """Mark webhook event as FAILED so Meta retries can reclaim and reprocess it safely."""
+    try:
+        get_table(settings.system_control_table).update_item(
+            Key={"PK": f"WEBHOOK#META#{event_id}", "SK": "META"},
+            UpdateExpression="SET #st = :failed, failed_at = :ts, last_error = :err REMOVE lease_expires_at",
+            ExpressionAttributeNames={"#st": "status"},
+            ExpressionAttributeValues={
+                ":failed": "FAILED",
+                ":ts": utc_now_iso(),
+                ":err": error[:300],
+            },
+        )
+    except Exception as cleanup_exc:  # noqa: BLE001
+        log_event("WARNING", "whatsapp_webhook_mark_failed_error", event_id=event_id, error=str(cleanup_exc))
 
 
 def _lookup_verified_volunteer(sender_phone: str) -> dict[str, Any] | None:
@@ -348,6 +508,17 @@ def _complete_interactive_link(sender_phone: str, raw_link_payload: str) -> dict
 
     if not user.get("active", True) or str(user.get("role", "")).lower() != "volunteer":
         return None
+
+    token_hash = _hash_token(token)
+    # Support safe retry when link succeeded previously but menu delivery failed transiently
+    if (
+        user.get("whatsapp_verified") is True
+        and str(user.get("whatsapp_link_status", "")).upper() == "CONNECTED"
+        and str(user.get("whatsapp_number") or "") == e164
+        and hmac.compare_digest(str(user.get("whatsapp_last_link_token_hash") or ""), token_hash)
+    ):
+        return user
+
     if str(user.get("whatsapp_link_status", "")).upper() != "PENDING":
         return None
     if str(user.get("pending_whatsapp_number") or "") != e164:
@@ -360,7 +531,7 @@ def _complete_interactive_link(sender_phone: str, raw_link_payload: str) -> dict
         return None
     if datetime.now(timezone.utc) > datetime.fromisoformat(expires_at):
         return None
-    if not hmac.compare_digest(expected_hash, _hash_token(token)):
+    if not hmac.compare_digest(expected_hash, token_hash):
         return None
 
     now = utc_now_iso()
@@ -368,7 +539,8 @@ def _complete_interactive_link(sender_phone: str, raw_link_payload: str) -> dict
         Key={"PK": f"USER#{target_user_id}", "SK": "META"},
         UpdateExpression=(
             "SET whatsapp_number = :num, whatsapp_verified = :true, "
-            "whatsapp_link_status = :conn, phone_number = :num, updated_at = :ts "
+            "whatsapp_link_status = :conn, phone_number = :num, "
+            "whatsapp_last_link_token_hash = :expected_hash, updated_at = :ts "
             "REMOVE pending_whatsapp_number, whatsapp_link_token_hash, whatsapp_link_expires_at"
         ),
         ConditionExpression="whatsapp_link_token_hash = :expected_hash",
@@ -405,7 +577,7 @@ def _list_volunteer_tasks_summary(volunteer_id: str) -> list[dict[str, Any]]:
 
 
 def _extract_message_command(msg: dict[str, Any]) -> str:
-    """Extract command ID from interactive button/list replies or plain text fallback."""
+    """Extract command ID from interactive replies, template quick-reply buttons, or text."""
     interactive = msg.get("interactive") or {}
     if isinstance(interactive, dict):
         btn_reply = interactive.get("button_reply") or {}
@@ -414,6 +586,12 @@ def _extract_message_command(msg: dict[str, Any]) -> str:
         list_reply = interactive.get("list_reply") or {}
         if isinstance(list_reply, dict) and list_reply.get("id"):
             return str(list_reply["id"]).strip()
+    button = msg.get("button") or {}
+    if isinstance(button, dict):
+        if button.get("payload"):
+            return str(button["payload"]).strip()
+        if button.get("text"):
+            return str(button["text"]).strip()
     return str((msg.get("text") or {}).get("body") or "").strip()
 
 
@@ -443,9 +621,8 @@ def _format_whatsapp_reply(result: dict[str, Any]) -> str:
             f"[{d.get('status')}]\nDrop-off: {d.get('dropoff_location')}\n"
             f"Pickup: {d.get('pickup_instructions')}"
         )
-    if outcome == "STATUS_UPDATED":
-        d = (result.get("delivery") or {}).get("delivery") or result.get("delivery") or {}
-        return f"Delivery {d.get('delivery_id')} updated to {d.get('status')}."
+    if outcome == "CALL_CONSENT_REQUIRED":
+        return "WinterConnect: Confirm below to receive an automated AI voice call on your verified number."
     if outcome == "VAPI_CALL_TRIGGERED":
         vapi = result.get("vapi") or {}
         if vapi.get("called"):
@@ -455,7 +632,7 @@ def _format_whatsapp_reply(result: dict[str, Any]) -> str:
         return (
             "WinterConnect Volunteer Menu:\n"
             "1. View Assigned Tasks\n"
-            "2. Check Delivery Details\n"
+            "2. Delivery Details\n"
             "3. Call AI Assistant"
         )
     if result.get("error"):
@@ -473,33 +650,198 @@ def _send_webhook_reply(
     """Send interactive menu or concise text reply back to the sender via Meta Cloud API."""
     reply_text = _format_whatsapp_reply(result)
     result["reply_text"] = reply_text
-    try:
-        target_e164 = _normalize_e164(sender)
-        if result.get("outcome") in {"ACCOUNT_LINKED", "MENU_SENT"}:
-            delivery = send_volunteer_interactive_menu(
-                target_e164,
-                volunteer_name=volunteer_name,
-                intro_text=reply_text,
-                http_post=http_post,
-            )
-        else:
-            delivery = send_whatsapp_text(target_e164, reply_text, http_post=http_post)
-        result["reply_delivery_mode"] = delivery["mode"]
-    except (ValidationError, ExternalServiceError) as exc:
-        log_event("WARNING", "whatsapp_reply_send_failed", message_id=result.get("message_id"), error=str(exc))
-        result["reply_delivery_mode"] = "FAILED"
+    target_e164 = _normalize_e164(sender)
+    outcome = result.get("outcome")
+    if outcome in {"ACCOUNT_LINKED", "MENU_SENT"}:
+        delivery = send_volunteer_interactive_menu(
+            target_e164,
+            volunteer_name=volunteer_name,
+            intro_text=reply_text,
+            http_post=http_post,
+        )
+    elif outcome == "CALL_CONSENT_REQUIRED":
+        delivery = send_call_consent_prompt(target_e164, http_post=http_post)
+    else:
+        delivery = send_whatsapp_text(target_e164, reply_text, http_post=http_post)
+    result["reply_delivery_mode"] = delivery["mode"]
     return result
+
+
+def _process_single_message(
+    msg: dict[str, Any],
+    *,
+    http_post: Callable[[str, dict[str, str], dict[str, Any]], dict[str, Any]] | None = None,
+    vapi_http_post: Callable[[str, dict[str, str], dict[str, Any]], dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    msg_id = str(msg.get("id") or "")
+    sender = str(msg.get("from") or "")
+    raw_cmd = _extract_message_command(msg)
+    cmd = raw_cmd.upper()
+
+    # 1. Interactive Account Linking (secure pending token -> CONNECTED + interactive menu)
+    if raw_cmd.startswith("LINK:"):
+        linked_user = _complete_interactive_link(sender, raw_cmd)
+        if not linked_user:
+            result = {
+                "message_id": msg_id,
+                "outcome": "LINK_REJECTED",
+                "reply": "Invalid or expired WinterConnect link confirmation. Please reconnect from the dashboard.",
+            }
+            return _send_webhook_reply(sender, result, http_post=http_post)
+        result = {
+            "message_id": msg_id,
+            "outcome": "ACCOUNT_LINKED",
+            "volunteer_id": linked_user["user_id"],
+            "whatsapp_verified": True,
+            "whatsapp_link_status": "CONNECTED",
+        }
+        return _send_webhook_reply(
+            sender,
+            result,
+            volunteer_name=str(linked_user.get("name", "Volunteer")),
+            http_post=http_post,
+        )
+
+    if cmd == "LINK_CANCEL":
+        result = {
+            "message_id": msg_id,
+            "outcome": "LINK_CANCELLED",
+            "reply": "Account linking cancelled. No changes were made.",
+        }
+        return _send_webhook_reply(sender, result, http_post=http_post)
+
+    # 2. Verified Volunteer Read-Only 3-Option Menu Commands
+    volunteer = _lookup_verified_volunteer(sender)
+    if not volunteer:
+        log_event("WARNING", "whatsapp_unregistered_sender_blocked", message_id=msg_id)
+        result = {
+            "message_id": msg_id,
+            "outcome": "UNREGISTERED_REJECTED",
+            "reply": "Your number is not linked or verified on WinterConnect.",
+        }
+        return _send_webhook_reply(sender, result, http_post=http_post)
+
+    vol_id = volunteer["user_id"]
+    vol_name = str(volunteer.get("name", vol_id))
+    vol_actor = Actor(
+        user_id=vol_id,
+        email=str(volunteer.get("email", "")),
+        role="volunteer",
+        ngo_id=volunteer.get("ngo_id"),
+        name=vol_name,
+        active=True,
+    )
+
+    if cmd in {"1", "TASKS", "VIEW ASSIGNED TASKS", "VIEW_TASKS", "MENU_TASKS"}:
+        tasks = _list_volunteer_tasks_summary(vol_id)
+        result = {
+            "message_id": msg_id,
+            "outcome": "TASKS_LISTED",
+            "volunteer_id": vol_id,
+            "tasks": tasks,
+        }
+    elif cmd in {"2", "DETAILS", "CHECK DELIVERY DETAILS", "DELIVERY DETAILS", "MENU_DETAILS"} or cmd.startswith("DETAILS ") or cmd.startswith("DETAILS:"):
+        target_id = ""
+        if cmd.startswith("DETAILS:"):
+            target_id = cmd.split(":", 1)[1].strip()
+        elif cmd.startswith("DETAILS "):
+            parts = cmd.split()
+            if len(parts) == 2:
+                target_id = parts[1].strip()
+
+        if target_id:
+            try:
+                detail = get_delivery_detail(target_id, actor=vol_actor)
+                result = {
+                    "message_id": msg_id,
+                    "outcome": "DETAILS_FETCHED",
+                    "delivery": detail,
+                }
+            except AppError as exc:
+                result = {
+                    "message_id": msg_id,
+                    "outcome": "DETAILS_REJECTED",
+                    "error": exc.message,
+                }
+        else:
+            tasks = _list_volunteer_tasks_summary(vol_id)
+            if not tasks:
+                result = {
+                    "message_id": msg_id,
+                    "outcome": "TASKS_LISTED",
+                    "volunteer_id": vol_id,
+                    "tasks": [],
+                }
+            elif len(tasks) == 1:
+                detail = get_delivery_detail(tasks[0]["delivery_id"], actor=vol_actor)
+                result = {
+                    "message_id": msg_id,
+                    "outcome": "DETAILS_FETCHED",
+                    "delivery": detail,
+                }
+            else:
+                result = {
+                    "message_id": msg_id,
+                    "outcome": "TASKS_LISTED",
+                    "volunteer_id": vol_id,
+                    "tasks": tasks,
+                }
+    elif cmd in {"3", "AI", "ASSISTANT", "CONTACT AI ASSISTANT", "CALL AI ASSISTANT", "MENU_CALL_AI"}:
+        result = {
+            "message_id": msg_id,
+            "outcome": "CALL_CONSENT_REQUIRED",
+            "volunteer_id": vol_id,
+        }
+    elif cmd == "CALL_AI_CONFIRM":
+        try:
+            vapi_res = initiate_vapi_call(
+                {"consent": True, "consent_channel": "whatsapp_interactive", "language": "auto"},
+                actor=vol_actor,
+                http_post=vapi_http_post,
+            )
+            result = {
+                "message_id": msg_id,
+                "outcome": "VAPI_CALL_TRIGGERED",
+                "volunteer_id": vol_id,
+                "vapi": vapi_res,
+            }
+        except AppError as exc:
+            result = {
+                "message_id": msg_id,
+                "outcome": "VAPI_CALL_REJECTED",
+                "error": exc.message,
+            }
+    elif cmd == "CALL_AI_CANCEL":
+        result = {
+            "message_id": msg_id,
+            "outcome": "MENU_SENT",
+            "volunteer_id": vol_id,
+            "menu": [label for _, label in INTERACTIVE_MENU_BUTTONS],
+        }
+    else:
+        result = {
+            "message_id": msg_id,
+            "outcome": "MENU_SENT",
+            "volunteer_id": vol_id,
+            "menu": [label for _, label in INTERACTIVE_MENU_BUTTONS],
+        }
+
+    return _send_webhook_reply(
+        sender,
+        result,
+        volunteer_name=vol_name,
+        http_post=http_post,
+    )
 
 
 def handle_meta_webhook(
     raw_body: str,
     headers: dict[str, Any],
     *,
-    status_updater: Callable[[str, str, Actor], dict[str, Any]] | None = None,
     http_post: Callable[[str, dict[str, str], dict[str, Any]], dict[str, Any]] | None = None,
     vapi_http_post: Callable[[str, dict[str, str], dict[str, Any]], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Verify signature, deduplicate webhook events, link accounts, and route interactive volunteer commands."""
+    """Verify signature, deduplicate safely across failures, link accounts, and route the 3-option menu."""
     verify_meta_signature(raw_body, headers)
 
     try:
@@ -533,7 +875,6 @@ def handle_meta_webhook(
 
             for msg in value.get("messages", []):
                 msg_id = str(msg.get("id") or "")
-                sender = str(msg.get("from") or "")
                 if not msg_id:
                     continue
 
@@ -541,188 +882,16 @@ def handle_meta_webhook(
                     processed.append({"message_id": msg_id, "outcome": "DUPLICATE_IGNORED"})
                     continue
 
-                raw_cmd = _extract_message_command(msg)
-                cmd = raw_cmd.upper()
-
-                # 1. Interactive Account Linking (secure pending token -> CONNECTED)
-                if raw_cmd.startswith("LINK:"):
-                    linked_user = _complete_interactive_link(sender, raw_cmd)
-                    if not linked_user:
-                        result = {
-                            "message_id": msg_id,
-                            "outcome": "LINK_REJECTED",
-                            "reply": "Invalid or expired WinterConnect link confirmation. Please reconnect from the dashboard.",
-                        }
-                        processed.append(_send_webhook_reply(sender, result, http_post=http_post))
-                    else:
-                        result = {
-                            "message_id": msg_id,
-                            "outcome": "ACCOUNT_LINKED",
-                            "volunteer_id": linked_user["user_id"],
-                            "whatsapp_verified": True,
-                            "whatsapp_link_status": "CONNECTED",
-                        }
-                        processed.append(
-                            _send_webhook_reply(
-                                sender,
-                                result,
-                                volunteer_name=str(linked_user.get("name", "Volunteer")),
-                                http_post=http_post,
-                            )
-                        )
-                    continue
-
-                if cmd == "LINK_CANCEL":
-                    result = {
-                        "message_id": msg_id,
-                        "outcome": "LINK_CANCELLED",
-                        "reply": "Account linking cancelled. No changes were made.",
-                    }
-                    processed.append(_send_webhook_reply(sender, result, http_post=http_post))
-                    continue
-
-                # 2. Verified Volunteer Commands
-                volunteer = _lookup_verified_volunteer(sender)
-                if not volunteer:
-                    log_event("WARNING", "whatsapp_unregistered_sender_blocked", message_id=msg_id)
-                    result = {
-                        "message_id": msg_id,
-                        "outcome": "UNREGISTERED_REJECTED",
-                        "reply": "Your number is not linked or verified on WinterConnect.",
-                    }
-                    processed.append(_send_webhook_reply(sender, result, http_post=http_post))
-                    continue
-
-                vol_id = volunteer["user_id"]
-                vol_name = str(volunteer.get("name", vol_id))
-                vol_actor = Actor(
-                    user_id=vol_id,
-                    email=str(volunteer.get("email", "")),
-                    role="volunteer",
-                    ngo_id=volunteer.get("ngo_id"),
-                    name=vol_name,
-                    active=True,
-                )
-
-                if cmd in {"1", "TASKS", "VIEW ASSIGNED TASKS", "VIEW_TASKS", "MENU_TASKS"}:
-                    tasks = _list_volunteer_tasks_summary(vol_id)
-                    result = {
-                        "message_id": msg_id,
-                        "outcome": "TASKS_LISTED",
-                        "volunteer_id": vol_id,
-                        "tasks": tasks,
-                    }
-                elif cmd in {"2", "DETAILS", "CHECK DELIVERY DETAILS", "DELIVERY DETAILS", "MENU_DETAILS"} or cmd.startswith("DETAILS ") or cmd.startswith("DETAILS:"):
-                    target_id = ""
-                    if cmd.startswith("DETAILS:"):
-                        target_id = cmd.split(":", 1)[1].strip()
-                    elif cmd.startswith("DETAILS "):
-                        parts = cmd.split()
-                        if len(parts) == 2:
-                            target_id = parts[1].strip()
-
-                    if target_id:
-                        try:
-                            detail = get_delivery_detail(target_id, actor=vol_actor)
-                            result = {
-                                "message_id": msg_id,
-                                "outcome": "DETAILS_FETCHED",
-                                "delivery": detail,
-                            }
-                        except AppError as exc:
-                            result = {
-                                "message_id": msg_id,
-                                "outcome": "DETAILS_REJECTED",
-                                "error": exc.message,
-                            }
-                    else:
-                        tasks = _list_volunteer_tasks_summary(vol_id)
-                        if not tasks:
-                            result = {
-                                "message_id": msg_id,
-                                "outcome": "TASKS_LISTED",
-                                "volunteer_id": vol_id,
-                                "tasks": [],
-                            }
-                        elif len(tasks) == 1:
-                            detail = get_delivery_detail(tasks[0]["delivery_id"], actor=vol_actor)
-                            result = {
-                                "message_id": msg_id,
-                                "outcome": "DETAILS_FETCHED",
-                                "delivery": detail,
-                            }
-                        else:
-                            result = {
-                                "message_id": msg_id,
-                                "outcome": "TASKS_LISTED",
-                                "volunteer_id": vol_id,
-                                "tasks": tasks,
-                            }
-                elif cmd in {"3", "4", "AI", "ASSISTANT", "CONTACT AI ASSISTANT", "CALL AI ASSISTANT", "MENU_CALL_AI"}:
-                    try:
-                        vapi_res = initiate_vapi_call(
-                            {"consent": True, "language": "auto"},
-                            actor=vol_actor,
-                            http_post=vapi_http_post,
-                        )
-                        result = {
-                            "message_id": msg_id,
-                            "outcome": "VAPI_CALL_TRIGGERED",
-                            "volunteer_id": vol_id,
-                            "vapi": vapi_res,
-                        }
-                    except AppError as exc:
-                        result = {
-                            "message_id": msg_id,
-                            "outcome": "VAPI_CALL_REJECTED",
-                            "error": exc.message,
-                        }
-                elif cmd.startswith("STATUS "):
-                    # Text fallback: STATUS <DELIVERY_ID> <NEW_STATUS>
-                    parts = cmd.split()
-                    if len(parts) == 3:
-                        try:
-                            if status_updater is not None:
-                                updated = status_updater(parts[1], parts[2], vol_actor)
-                            else:
-                                updated = transition_delivery_status(
-                                    parts[1],
-                                    {"status": parts[2]},
-                                    actor=vol_actor,
-                                    operation_id=f"WA-{msg_id}",
-                                )
-                            result = {
-                                "message_id": msg_id,
-                                "outcome": "STATUS_UPDATED",
-                                "delivery": updated,
-                            }
-                        except AppError as exc:
-                            result = {
-                                "message_id": msg_id,
-                                "outcome": "STATUS_UPDATE_REJECTED",
-                                "error": exc.message,
-                            }
-                    else:
-                        result = {
-                            "message_id": msg_id,
-                            "outcome": "STATUS_COMMAND_HELP",
-                            "reply": "Use: STATUS <DELIVERY_ID> <PICKED_UP|OUT_FOR_DELIVERY|DELIVERED>",
-                        }
-                else:
-                    result = {
-                        "message_id": msg_id,
-                        "outcome": "MENU_SENT",
-                        "volunteer_id": vol_id,
-                        "menu": [label for _, label in INTERACTIVE_MENU_BUTTONS],
-                    }
-
-                processed.append(
-                    _send_webhook_reply(
-                        sender,
-                        result,
-                        volunteer_name=vol_name,
+                try:
+                    item_result = _process_single_message(
+                        msg,
                         http_post=http_post,
+                        vapi_http_post=vapi_http_post,
                     )
-                )
+                    _mark_webhook_event_processed(msg_id)
+                    processed.append(item_result)
+                except Exception as exc:
+                    _mark_webhook_event_failed(msg_id, error=str(exc))
+                    raise
 
     return {"processed": processed, "count": len(processed)}
