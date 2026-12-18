@@ -27,12 +27,17 @@ configure_local_env()
 
 from admin.handler import (  # noqa: E402
     analytics_handler,
+    approve_coordinator_handler,
     audit_logs_handler,
     create_ngo_handler,
     create_user_handler,
     list_ngos_handler,
     list_users_handler,
     update_user_handler,
+)
+from auth.handler import (  # noqa: E402
+    complete_profile_handler,
+    get_me_handler,
 )
 from allocation.handler import (  # noqa: E402
     create_allocation_handler,
@@ -122,8 +127,11 @@ ROUTES: list[tuple[str, re.Pattern[str], HandlerFn, str]] = [
     ("GET", re.compile(r"^/v1/assistant/requests/(?P<id>[^/]+)$"), assistant_readonly_handler, "/assistant/requests/{id}"),
     ("GET", re.compile(r"^/v1/assistant/inventory$"), assistant_readonly_handler, "/assistant/inventory"),
     ("GET", re.compile(r"^/v1/assistant/deliveries$"), assistant_readonly_handler, "/assistant/deliveries"),
+    ("GET", re.compile(r"^/v1/auth/me$"), get_me_handler, "/auth/me"),
+    ("POST", re.compile(r"^/v1/auth/complete-profile$"), complete_profile_handler, "/auth/complete-profile"),
     ("GET", re.compile(r"^/v1/admin/users$"), list_users_handler, "/admin/users"),
     ("POST", re.compile(r"^/v1/admin/users$"), create_user_handler, "/admin/users"),
+    ("POST", re.compile(r"^/v1/admin/users/(?P<id>[^/]+)/approve$"), approve_coordinator_handler, "/admin/users/{id}/approve"),
     ("PATCH", re.compile(r"^/v1/admin/users/(?P<id>[^/]+)$"), update_user_handler, "/admin/users/{id}"),
     ("GET", re.compile(r"^/v1/admin/ngos$"), list_ngos_handler, "/admin/ngos"),
     ("POST", re.compile(r"^/v1/admin/ngos$"), create_ngo_handler, "/admin/ngos"),

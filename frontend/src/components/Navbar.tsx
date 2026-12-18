@@ -24,15 +24,15 @@ export function Navbar({ activePage, onNavigate }: NavbarProps) {
     return (
       <button
         onClick={() => onNavigate(page)}
-        className={`relative px-3.5 py-2 text-sm font-semibold transition-colors ${
+        className={`relative rounded-xl px-3.5 py-2 text-sm font-semibold transition-all duration-200 hover:scale-[1.04] active:scale-[0.97] ${
           active
-            ? "text-sky-700 dark:text-sky-400"
-            : "text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white"
+            ? "bg-sky-50 text-sky-700 shadow-sm dark:bg-sky-950/60 dark:text-sky-400"
+            : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800/80 dark:hover:text-white"
         }`}
       >
         {label}
         {active && (
-          <span className="absolute inset-x-3 -bottom-[13px] h-0.5 bg-sky-600 shadow-[0_0_8px_rgba(2,132,199,0.7)] dark:bg-sky-400" />
+          <span className="absolute inset-x-3 -bottom-[11px] h-0.5 rounded-full bg-sky-600 shadow-[0_0_8px_rgba(2,132,199,0.7)] dark:bg-sky-400" />
         )}
       </button>
     );
@@ -41,8 +41,8 @@ export function Navbar({ activePage, onNavigate }: NavbarProps) {
   return (
     <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/85 backdrop-blur-md transition-colors dark:border-slate-800 dark:bg-slate-950/80">
       <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6">
-        <button onClick={() => onNavigate("request")} className="flex items-center gap-3 text-left">
-          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-sky-600 to-indigo-700 text-white shadow-sm">
+        <button onClick={() => onNavigate("request")} className="group flex items-center gap-3 rounded-xl px-1.5 py-1 text-left transition-transform hover:scale-[1.02]">
+          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-sky-600 to-indigo-700 text-white shadow-sm transition-transform duration-200 group-hover:rotate-6 group-hover:scale-105">
             <Snowflake className="h-5 w-5" />
           </span>
           <div>

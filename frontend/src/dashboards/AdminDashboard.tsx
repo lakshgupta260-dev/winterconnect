@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { BarChart3, Building2, RefreshCw, Shield, Users } from "lucide-react";
+import { BarChart3, Building2, Loader2, RefreshCw, Shield, Users } from "lucide-react";
 import { api } from "../services/api";
 import type { AuthUser } from "../services/auth";
 import type { AuditLogRecord, NgoRecord, PlatformAnalytics, PlatformUser, UserRole } from "../types/api";
@@ -21,8 +21,10 @@ export function AdminDashboard({ user }: { user: AuthUser }) {
 
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
 
   async function refresh(targetDate: string = auditDate) {
+    setBusyKey((prev) => prev || "refresh");
     setErr(null);
     try {
       const [an, us, ng, au] = await Promise.all([
@@ -37,6 +39,8 @@ export function AdminDashboard({ user }: { user: AuthUser }) {
       setAudits(au.items);
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Failed to load admin dashboard.");
+    } finally {
+      setBusyKey(null);
     }
   }
 
@@ -46,7 +50,9 @@ export function AdminDashboard({ user }: { user: AuthUser }) {
 
   async function handleProvisionUser(e: React.FormEvent) {
     e.preventDefault();
+    setBusyKey("user:create");
     setErr(null);
+    setMsg(null);
     try {
       await api.provisionUser(user.idToken, {
         email: newEmail,
@@ -60,12 +66,16 @@ export function AdminDashboard({ user }: { user: AuthUser }) {
       await refresh();
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Failed to provision user.");
+    } finally {
+      setBusyKey(null);
     }
   }
 
   async function handleRegisterNgo(e: React.FormEvent) {
     e.preventDefault();
+    setBusyKey("ngo:create");
     setErr(null);
+    setMsg(null);
     try {
       await api.registerNgo(user.idToken, { ngo_id: ngoId, name: ngoName });
       setMsg(`Registered NGO ${ngoId}.`);
@@ -74,10 +84,13 @@ export function AdminDashboard({ user }: { user: AuthUser }) {
       await refresh();
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Failed to register NGO.");
+    } finally {
+      setBusyKey(null);
     }
   }
 
   async function handleApproveCoordinator(targetUserId: string, decision: "APPROVE" | "REJECT") {
+    setBusyKey(`coord:${targetUserId}:${decision}`);
     setErr(null);
     setMsg(null);
     try {
@@ -90,6 +103,23 @@ export function AdminDashboard({ user }: { user: AuthUser }) {
       await refresh();
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Failed to process coordinator approval.");
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function handleToggleUserActive(u: PlatformUser) {
+    setBusyKey(`user:toggle:${u.user_id}`);
+    setErr(null);
+    setMsg(null);
+    try {
+      await api.updateUser(user.idToken, u.user_id, { active: !u.active });
+      setMsg(`${u.active ? "Deactivated" : "Activated"} ${u.email}.`);
+      await refresh();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Failed to update user status.");
+    } finally {
+      setBusyKey(null);
     }
   }
 
@@ -112,10 +142,12 @@ export function AdminDashboard({ user }: { user: AuthUser }) {
           </p>
         </div>
         <button
+          disabled={busyKey !== null}
           onClick={() => refresh()}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-300"
+          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 disabled:opacity-50 dark:border-slate-700 dark:text-slate-300"
         >
-          <RefreshCw className="h-3.5 w-3.5" /> Refresh
+          <RefreshCw className={`h-3.5 w-3.5 ${busyKey === "refresh" ? "animate-spin" : ""}`} />
+          {busyKey === "refresh" ? "Refreshing..." : "Refresh"}
         </button>
       </div>
 
@@ -136,7 +168,10 @@ export function AdminDashboard({ user }: { user: AuthUser }) {
             ["Deliveries Active", analytics.deliveries.deliveries_in_progress],
             ["Recipient Confirmations", analytics.deliveries.recipient_confirmations],
           ].map(([label, val]) => (
-            <div key={String(label)} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+            <div
+              key={String(label)}
+              className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-sky-300 hover:shadow-md dark:border-slate-800 dark:bg-slate-900 dark:hover:border-sky-700"
+            >
               <div className="flex items-center gap-1 text-xs font-medium text-slate-500 dark:text-slate-400">
                 <BarChart3 className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
                 {label}
@@ -168,15 +203,19 @@ export function AdminDashboard({ user }: { user: AuthUser }) {
                 </div>
                 <div className="flex items-center gap-2">
                   <button
+                    disabled={busyKey !== null}
                     onClick={() => handleApproveCoordinator(u.user_id, "APPROVE")}
-                    className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
                   >
-                    Approve Coordinator
+                    {busyKey === `coord:${u.user_id}:APPROVE` && <Loader2 className="h-3 w-3 animate-spin" />}
+                    {busyKey === `coord:${u.user_id}:APPROVE` ? "Approving..." : "Approve Coordinator"}
                   </button>
                   <button
+                    disabled={busyKey !== null}
                     onClick={() => handleApproveCoordinator(u.user_id, "REJECT")}
-                    className="rounded-lg border border-rose-300 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50 dark:border-rose-700 dark:text-rose-300"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-rose-300 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50 dark:border-rose-700 dark:text-rose-300"
                   >
+                    {busyKey === `coord:${u.user_id}:REJECT` && <Loader2 className="h-3 w-3 animate-spin" />}
                     Reject
                   </button>
                 </div>
@@ -200,8 +239,13 @@ export function AdminDashboard({ user }: { user: AuthUser }) {
               <option value="admin">Admin</option>
             </select>
             <input value={newNgoId} onChange={(e) => setNewNgoId(e.target.value)} placeholder="NGO ID" disabled={newRole === "admin"} className={`${inputCls} disabled:opacity-50`} />
-            <button type="submit" className="sm:col-span-2 rounded-xl bg-sky-700 py-2.5 text-xs font-bold uppercase tracking-wider text-white hover:bg-sky-800">
-              Create User
+            <button
+              type="submit"
+              disabled={busyKey !== null}
+              className="sm:col-span-2 inline-flex items-center justify-center gap-2 rounded-xl bg-sky-700 py-2.5 text-xs font-bold uppercase tracking-wider text-white hover:bg-sky-800 disabled:opacity-50"
+            >
+              {busyKey === "user:create" && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {busyKey === "user:create" ? "Creating User..." : "Create User"}
             </button>
           </form>
           <div className="space-y-1.5 text-xs">
@@ -217,10 +261,12 @@ export function AdminDashboard({ user }: { user: AuthUser }) {
                   {u.cognito_provisioned ? " · Cognito" : ""}
                 </span>
                 <button
-                  onClick={() => api.updateUser(user.idToken, u.user_id, { active: !u.active }).then(() => refresh())}
-                  className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-semibold dark:border-slate-700"
+                  disabled={busyKey !== null}
+                  onClick={() => handleToggleUserActive(u)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-semibold disabled:opacity-50 dark:border-slate-700"
                 >
-                  {u.active ? "Deactivate" : "Activate"}
+                  {busyKey === `user:toggle:${u.user_id}` && <Loader2 className="h-3 w-3 animate-spin" />}
+                  {busyKey === `user:toggle:${u.user_id}` ? "Updating..." : u.active ? "Deactivate" : "Activate"}
                 </button>
               </div>
             ))}
@@ -234,7 +280,14 @@ export function AdminDashboard({ user }: { user: AuthUser }) {
           <form onSubmit={handleRegisterNgo} className="flex gap-2">
             <input required value={ngoId} onChange={(e) => setNgoId(e.target.value)} placeholder="NGO ID" className="w-28 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm uppercase dark:border-slate-700 dark:bg-slate-950 dark:text-white" />
             <input required value={ngoName} onChange={(e) => setNgoName(e.target.value)} placeholder="NGO Name" className={inputCls} />
-            <button type="submit" className="shrink-0 rounded-xl bg-sky-700 px-4 py-2 text-xs font-bold text-white">Add</button>
+            <button
+              type="submit"
+              disabled={busyKey !== null}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-sky-700 px-4 py-2 text-xs font-bold text-white hover:bg-sky-800 disabled:opacity-50"
+            >
+              {busyKey === "ngo:create" && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {busyKey === "ngo:create" ? "Adding..." : "Add"}
+            </button>
           </form>
           <div className="space-y-1.5 text-xs">
             {ngos.map((n) => (

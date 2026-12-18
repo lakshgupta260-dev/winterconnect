@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { AlertCircle, CheckCircle2, HeartHandshake, MapPin, Upload } from "lucide-react";
+import { AlertCircle, CheckCircle2, HeartHandshake, Loader2, MapPin, Upload } from "lucide-react";
 import { api } from "../services/api";
 import { useAuth } from "../hooks/useAuth";
 import type {
@@ -345,8 +345,9 @@ export function PublicRequestPage() {
         <button
           type="submit"
           disabled={submitting}
-          className="w-full rounded-xl bg-sky-700 px-4 py-3 text-sm font-bold tracking-wide text-white shadow-sm transition hover:bg-sky-800 disabled:opacity-50 dark:bg-sky-600 dark:hover:bg-sky-500"
+          className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-sky-700 px-4 py-3 text-sm font-bold tracking-wide text-white shadow-sm transition hover:bg-sky-800 disabled:opacity-50 dark:bg-sky-600 dark:hover:bg-sky-500"
         >
+          {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
           {submitting ? "Submitting Request..." : "SUBMIT ASSISTANCE REQUEST"}
         </button>
       </form>

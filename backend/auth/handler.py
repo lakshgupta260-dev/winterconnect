@@ -173,6 +173,14 @@ def get_me_handler(event: dict[str, Any], _context: Any = None) -> dict[str, Any
     """Return authoritative authenticated user profile (blocks pending/inactive/mismatched accounts)."""
     try:
         actor = require_actor(event)
+        user_item = get_table(settings.users_table).get_item(
+            Key={"PK": f"USER#{actor.user_id}", "SK": "META"}
+        ).get("Item") or {}
+        whatsapp_verified = bool(user_item.get("whatsapp_verified", False))
+        whatsapp_link_status = str(
+            user_item.get("whatsapp_link_status")
+            or ("CONNECTED" if whatsapp_verified else "UNLINKED")
+        ).upper()
         return ok(
             {
                 "user_id": actor.user_id,
@@ -182,6 +190,11 @@ def get_me_handler(event: dict[str, Any], _context: Any = None) -> dict[str, Any
                 "ngo_id": actor.ngo_id,
                 "active": actor.active,
                 "approval_status": "APPROVED",
+                "phone_number": user_item.get("phone_number"),
+                "pending_whatsapp_number": user_item.get("pending_whatsapp_number"),
+                "whatsapp_number": user_item.get("whatsapp_number"),
+                "whatsapp_verified": whatsapp_verified,
+                "whatsapp_link_status": whatsapp_link_status,
             }
         )
     except Exception as exc:  # noqa: BLE001

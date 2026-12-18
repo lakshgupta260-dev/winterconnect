@@ -45,9 +45,9 @@ def initiate_vapi_call(
     if payload.get("consent") is not True:
         raise ValidationError("Explicit user consent (consent=true) is required before initiating an AI phone call.")
 
-    language = (optional_str(payload, "language", max_len=20) or "en").lower()
-    if language not in {"en", "hi", "hinglish"}:
-        raise ValidationError("Supported languages are 'en', 'hi', and 'hinglish'.")
+    language = (optional_str(payload, "language", max_len=20) or "auto").lower()
+    if language not in {"auto", "en", "hi", "hinglish"}:
+        raise ValidationError("Supported languages are 'auto', 'en', 'hi', and 'hinglish'.")
 
     user_item = get_table(settings.users_table).get_item(
         Key={"PK": f"USER#{actor.user_id}", "SK": "META"}
@@ -80,17 +80,31 @@ def initiate_vapi_call(
             "message": "Vapi credentials are not configured yet; no live call was placed.",
         }
 
+    assistant_overrides: dict[str, Any] = {
+        "variableValues": {
+            "user_id": actor.user_id,
+            "role": actor.role,
+            "language": language,
+            "auto_language_switch": language == "auto",
+            "supported_languages": "English, Hindi, Hinglish",
+            "language_instruction": (
+                "Automatically detect whether the caller speaks English, Hindi, or Hinglish "
+                "and seamlessly switch to match their language mid-call."
+            ),
+        },
+    }
+    if language == "auto":
+        assistant_overrides["transcriber"] = {
+            "provider": "deepgram",
+            "model": "nova-2",
+            "language": "multi",
+        }
+
     vapi_payload = {
         "assistantId": assistant_id,
         "phoneNumberId": phone_number_id,
         "customer": {"number": phone_number},
-        "assistantOverrides": {
-            "variableValues": {
-                "user_id": actor.user_id,
-                "role": actor.role,
-                "language": language,
-            }
-        },
+        "assistantOverrides": assistant_overrides,
     }
     req_headers = {
         "Authorization": f"Bearer {api_key}",
@@ -99,6 +113,8 @@ def initiate_vapi_call(
 
     if http_post is not None:
         resp = http_post("https://api.vapi.ai/call/phone", req_headers, vapi_payload)
+        if isinstance(resp, dict) and resp.get("error"):
+            raise ExternalServiceError(f"Vapi outbound call rejected: {resp['error']}")
     else:
         req = urllib.request.Request(
             "https://api.vapi.ai/call/phone",
@@ -109,10 +125,19 @@ def initiate_vapi_call(
         try:
             with urllib.request.urlopen(req, timeout=10) as res:
                 resp = json.loads(res.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            raw_err = exc.read().decode("utf-8", errors="replace")
+            detail = raw_err[:300]
+            try:
+                parsed = json.loads(raw_err)
+                detail = parsed.get("message") or parsed.get("error") or detail
+            except json.JSONDecodeError:
+                pass
+            raise ExternalServiceError(f"Vapi outbound call failed (HTTP {exc.code}): {detail or exc.reason}") from exc
         except urllib.error.URLError as exc:
-            raise ExternalServiceError(f"Vapi outbound call failed: {exc}") from exc
+            raise ExternalServiceError(f"Vapi outbound call failed: {exc.reason}") from exc
 
-    log_event("INFO", "vapi_call_initiated", user_id=actor.user_id, call_id=resp.get("id"))
+    log_event("INFO", "vapi_call_initiated", user_id=actor.user_id, call_id=resp.get("id"), language=language)
     return {
         "status": "CALL_INITIATED",
         "called": True,
@@ -140,10 +165,16 @@ def assistant_get_summary() -> dict[str, Any]:
         KeyConditionExpression=Key("status").eq("APPROVED"),
         Select="COUNT",
     )
+    crit_count = urgent_resp.get("Count", 0)
+    app_count = approved_resp.get("Count", 0)
     return {
         "read_only": True,
-        "critical_under_review_count": urgent_resp.get("Count", 0),
-        "approved_awaiting_allocation_count": approved_resp.get("Count", 0),
+        "critical_under_review_count": crit_count,
+        "approved_awaiting_allocation_count": app_count,
+        "spoken_summary": (
+            f"There are {crit_count} critical requests under review and "
+            f"{app_count} approved requests awaiting allocation."
+        ),
         "generated_at": utc_now_iso(),
     }
 
@@ -155,11 +186,12 @@ def assistant_get_request(request_id: str) -> dict[str, Any]:
         raise NotFoundError(f"Request '{request_id}' not found.")
 
     status = req["status"]
+    label = PUBLIC_STATUS_LABELS.get(status, status)
     return {
         "read_only": True,
         "request_id": req["request_id"],
         "status": status,
-        "status_label": PUBLIC_STATUS_LABELS.get(status, status),
+        "status_label": label,
         "category": req["category"],
         "priority": req.get("priority", req["urgency_reported"]),
         "required_qty": req["required_qty"],
@@ -167,6 +199,10 @@ def assistant_get_request(request_id: str) -> dict[str, Any]:
         "delivered_qty": req.get("delivered_qty", 0),
         "remaining_qty": req.get("remaining_qty", req["required_qty"]),
         "location_text": req["location_text"],
+        "spoken_summary": (
+            f"Request {req['request_id']} for {req['required_qty']} {req['category'].lower()} "
+            f"at {req['location_text']} is currently {label}, with {req.get('delivered_qty', 0)} delivered."
+        ),
     }
 
 
@@ -188,18 +224,21 @@ def assistant_get_inventory(category: str | None = None) -> dict[str, Any]:
             )
             items.extend(from_decimal(r.get("Items", [])))
 
+    summary_items = [
+        {
+            "inventory_id": i["inventory_id"],
+            "warehouse_name": i.get("warehouse_name"),
+            "category": i["category"],
+            "qty_available": i.get("qty_available", 0),
+            "qty_allocated": i.get("qty_allocated", 0),
+        }
+        for i in items
+    ]
+    total_avail = sum(int(i["qty_available"]) for i in summary_items)
     return {
         "read_only": True,
-        "items": [
-            {
-                "inventory_id": i["inventory_id"],
-                "warehouse_name": i.get("warehouse_name"),
-                "category": i["category"],
-                "qty_available": i.get("qty_available", 0),
-                "qty_allocated": i.get("qty_allocated", 0),
-            }
-            for i in items
-        ],
+        "items": summary_items,
+        "spoken_summary": f"{len(summary_items)} warehouse inventory records found with {total_avail} total units available.",
     }
 
 
@@ -215,16 +254,18 @@ def assistant_get_deliveries(volunteer_id: str | None = None) -> dict[str, Any]:
     else:
         items = []
 
+    deliveries = [
+        {
+            "delivery_id": d["delivery_id"],
+            "request_id": d["request_id"],
+            "status": d["status"],
+            "quantity": d["quantity"],
+            "recipient_confirmation_status": d.get("recipient_confirmation_status", "UNCONFIRMED"),
+        }
+        for d in items
+    ]
     return {
         "read_only": True,
-        "deliveries": [
-            {
-                "delivery_id": d["delivery_id"],
-                "request_id": d["request_id"],
-                "status": d["status"],
-                "quantity": d["quantity"],
-                "recipient_confirmation_status": d.get("recipient_confirmation_status", "UNCONFIRMED"),
-            }
-            for d in items
-        ],
+        "deliveries": deliveries,
+        "spoken_summary": f"{len(deliveries)} delivery record(s) found.",
     }

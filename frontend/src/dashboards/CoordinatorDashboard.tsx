@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { AlertTriangle, Boxes, Check, History, RefreshCw, Sparkles, Truck, X } from "lucide-react";
+import { AlertTriangle, Boxes, Check, History, Loader2, RefreshCw, Sparkles, Truck, X } from "lucide-react";
 import { Modal } from "../components/Modal";
 import { api } from "../services/api";
 import type { AuthUser } from "../services/auth";
@@ -38,6 +38,7 @@ export function CoordinatorDashboard({ user }: { user: AuthUser }) {
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
 
   // Inventory create form
   const [whId, setWhId] = useState("WH01");
@@ -104,6 +105,7 @@ export function CoordinatorDashboard({ user }: { user: AuthUser }) {
   }, [user.idToken]);
 
   async function handleInspectDuplicates(req: ReliefRequest) {
+    setBusyKey(`dup:${req.request_id}`);
     setSelectedReq(req);
     setError(null);
     try {
@@ -111,10 +113,30 @@ export function CoordinatorDashboard({ user }: { user: AuthUser }) {
       setDuplicates(res.candidates);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to fetch duplicate candidates.");
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function handleReviewDuplicate(
+    req: ReliefRequest,
+    candidateId: string,
+    outcome: "LEGITIMATE_SEPARATE" | "CONFIRMED_DUPLICATE"
+  ) {
+    setBusyKey(`dup-review:${req.request_id}:${candidateId}:${outcome}`);
+    setError(null);
+    try {
+      await api.reviewDuplicateCandidate(user.idToken, req.request_id, candidateId, outcome);
+      setStatusMsg(`Marked ${candidateId} as ${outcome.replace("_", " ").toLowerCase()}.`);
+      await handleInspectDuplicates(req);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update duplicate review.");
+      setBusyKey(null);
     }
   }
 
   async function handleReanalyse(reqId: string) {
+    setBusyKey(`ai:${reqId}`);
     setError(null);
     try {
       const res = await api.reanalyseRequest(user.idToken, reqId);
@@ -122,20 +144,26 @@ export function CoordinatorDashboard({ user }: { user: AuthUser }) {
       await refreshAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : "AI re-analysis failed.");
+    } finally {
+      setBusyKey(null);
     }
   }
 
   async function handleViewHistory(reqId: string) {
+    setBusyKey(`hist:${reqId}`);
     setError(null);
     try {
       const detail = await api.getRequestDetail(user.idToken, reqId);
       setHistoryModal(detail);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load request audit history.");
+    } finally {
+      setBusyKey(null);
     }
   }
 
   async function handleApproveQuick(reqId: string) {
+    setBusyKey(`approve:${reqId}`);
     setError(null);
     try {
       await api.reviewRequest(user.idToken, reqId, { decision: "APPROVE", reason: "Coordinator approved" });
@@ -143,12 +171,15 @@ export function CoordinatorDashboard({ user }: { user: AuthUser }) {
       await refreshAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Approval failed.");
+    } finally {
+      setBusyKey(null);
     }
   }
 
   async function submitReviewModal(e: React.FormEvent) {
     e.preventDefault();
     if (!reviewModal) return;
+    setBusyKey("modal:review");
     setError(null);
     try {
       await api.reviewRequest(user.idToken, reviewModal.reqId, {
@@ -162,10 +193,13 @@ export function CoordinatorDashboard({ user }: { user: AuthUser }) {
       await refreshAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Review update failed.");
+    } finally {
+      setBusyKey(null);
     }
   }
 
   async function handleRecommend(req: ReliefRequest) {
+    setBusyKey(`rec:${req.request_id}`);
     setSelectedReq(req);
     setTab("allocate");
     setError(null);
@@ -174,11 +208,14 @@ export function CoordinatorDashboard({ user }: { user: AuthUser }) {
       setRecs(res.recommendations);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load allocation recommendations.");
+    } finally {
+      setBusyKey(null);
     }
   }
 
   async function handleReserve(rec: AllocationRecommendation, override = false, qty?: number, reason?: string) {
     if (!selectedReq) return;
+    setBusyKey(override ? "modal:override" : `reserve:${rec.inventory_id}`);
     setError(null);
     try {
       const finalQty = qty ?? rec.recommended_qty;
@@ -197,12 +234,15 @@ export function CoordinatorDashboard({ user }: { user: AuthUser }) {
       await refreshAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Reservation failed (stock may have changed).");
+    } finally {
+      setBusyKey(null);
     }
   }
 
   async function submitAssignVolunteer(e: React.FormEvent) {
     e.preventDefault();
     if (!assignModal || !assignVolId) return;
+    setBusyKey("modal:assign");
     setError(null);
     try {
       const res = await api.assignVolunteer(user.idToken, assignModal.allocation_id, assignVolId);
@@ -213,11 +253,14 @@ export function CoordinatorDashboard({ user }: { user: AuthUser }) {
       await refreshAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Assignment failed.");
+    } finally {
+      setBusyKey(null);
     }
   }
 
   async function handleCreateInventory(e: React.FormEvent) {
     e.preventDefault();
+    setBusyKey("inv:create");
     setError(null);
     try {
       const parsedLat = whLat.trim() ? Number(whLat.trim()) : null;
@@ -236,12 +279,15 @@ export function CoordinatorDashboard({ user }: { user: AuthUser }) {
       await refreshAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to create inventory.");
+    } finally {
+      setBusyKey(null);
     }
   }
 
   async function submitAdjustStock(e: React.FormEvent) {
     e.preventDefault();
     if (!adjustModal) return;
+    setBusyKey("modal:adjust");
     setError(null);
     try {
       await api.adjustInventory(user.idToken, adjustModal.inventory_id, Number(adjustDelta), adjustReason);
@@ -251,12 +297,15 @@ export function CoordinatorDashboard({ user }: { user: AuthUser }) {
       await refreshAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Adjustment failed.");
+    } finally {
+      setBusyKey(null);
     }
   }
 
   async function submitTransfer(e: React.FormEvent) {
     e.preventDefault();
     if (!transferModal) return;
+    setBusyKey("modal:transfer");
     setError(null);
     try {
       await api.transferDelivery(
@@ -272,16 +321,54 @@ export function CoordinatorDashboard({ user }: { user: AuthUser }) {
       await refreshAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Transfer failed.");
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function handleDemandDecision(dcId: string, decision: "APPROVE" | "REJECT") {
+    setBusyKey(`dc:${dcId}:${decision}`);
+    setError(null);
+    try {
+      await api.approveDemandChange(
+        user.idToken,
+        dcId,
+        decision,
+        decision === "APPROVE" ? "RETURN_REQUIRED" : undefined
+      );
+      setStatusMsg(`Demand change ${dcId} ${decision === "APPROVE" ? "approved" : "rejected"}.`);
+      await refreshAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to process demand change.");
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function handleConfirmPhysicalReturn(deliveryId: string) {
+    setBusyKey(`ret-confirm:${deliveryId}`);
+    setError(null);
+    try {
+      await api.returnDelivery(user.idToken, deliveryId, "CONFIRM_RECEIPT", "Physically verified at warehouse");
+      setStatusMsg(`Physical return confirmed for ${deliveryId}; stock restored to Available.`);
+      await refreshAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to confirm physical return.");
+    } finally {
+      setBusyKey(null);
     }
   }
 
   async function handleViewMovements(invId: string) {
+    setBusyKey(`mov:${invId}`);
     setSelectedInvId(invId);
     try {
       const res = await api.listMovements(user.idToken, invId);
       setMovements(res.items);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load ledger.");
+    } finally {
+      setBusyKey(null);
     }
   }
 
@@ -310,10 +397,10 @@ export function CoordinatorDashboard({ user }: { user: AuthUser }) {
               <button
                 key={t}
                 onClick={() => setTab(t)}
-                className={`rounded-xl px-3.5 py-2 text-xs font-bold uppercase tracking-wider transition ${
+                className={`rounded-xl px-3.5 py-2 text-xs font-bold uppercase tracking-wider transition-all duration-200 hover:scale-[1.05] active:scale-[0.96] ${
                   tab === t
-                    ? "bg-sky-700 text-white shadow-sm"
-                    : "bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                    ? "bg-sky-700 text-white shadow-md ring-2 ring-sky-500/30"
+                    : "bg-slate-100 text-slate-700 hover:bg-slate-200 hover:shadow-sm dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
                 }`}
               >
                 {t}
@@ -406,59 +493,82 @@ export function CoordinatorDashboard({ user }: { user: AuthUser }) {
                   {["RECEIVED", "UNDER_REVIEW", "INFO_REQUESTED"].includes(r.status) && (
                     <>
                       <button
+                        disabled={busyKey !== null}
                         onClick={() => handleApproveQuick(r.request_id)}
-                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
+                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
                       >
-                        <Check className="h-3.5 w-3.5" /> Approve
+                        {busyKey === `approve:${r.request_id}` ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Check className="h-3.5 w-3.5" />
+                        )}
+                        {busyKey === `approve:${r.request_id}` ? "Approving..." : "Approve"}
                       </button>
                       <button
+                        disabled={busyKey !== null}
                         onClick={() => {
                           setReviewReason("");
                           setReviewModal({ reqId: r.request_id, decision: "REQUEST_INFO" });
                         }}
-                        className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-300"
+                        className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 disabled:opacity-50 dark:border-slate-700 dark:text-slate-300"
                       >
                         Request Info
                       </button>
                       <button
+                        disabled={busyKey !== null}
                         onClick={() => {
                           setReviewReason("");
                           setReviewModal({ reqId: r.request_id, decision: "REJECT" });
                         }}
-                        className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-rose-700"
+                        className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-50"
                       >
                         <X className="h-3.5 w-3.5" /> Reject
                       </button>
                     </>
                   )}
                   <button
+                    disabled={busyKey !== null}
                     onClick={() => {
                       setReviewPriority(r.priority);
                       setReviewReason("");
                       setReviewModal({ reqId: r.request_id, decision: "ADJUST_PRIORITY" });
                     }}
-                    className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-300"
+                    className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 disabled:opacity-50 dark:border-slate-700 dark:text-slate-300"
                   >
                     Priority
                   </button>
                   <button
+                    disabled={busyKey !== null}
                     onClick={() => handleReanalyse(r.request_id)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-300"
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 disabled:opacity-50 dark:border-slate-700 dark:text-slate-300"
                   >
-                    <Sparkles className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" /> Re-run AI
+                    {busyKey === `ai:${r.request_id}` ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-600 dark:text-sky-400" />
+                    ) : (
+                      <Sparkles className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+                    )}
+                    {busyKey === `ai:${r.request_id}` ? "Analysing..." : "Re-run AI"}
                   </button>
                   <button
+                    disabled={busyKey !== null}
                     onClick={() => handleViewHistory(r.request_id)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-300"
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 disabled:opacity-50 dark:border-slate-700 dark:text-slate-300"
                   >
-                    <History className="h-3.5 w-3.5" /> Audit
+                    {busyKey === `hist:${r.request_id}` ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <History className="h-3.5 w-3.5" />
+                    )}
+                    Audit
                   </button>
                   {["APPROVED", "PARTIALLY_ALLOCATED"].includes(r.status) && (
                     <button
+                      disabled={busyKey !== null}
                       onClick={() => handleRecommend(r)}
-                      className="rounded-lg bg-sky-700 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-sky-800"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-sky-700 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-sky-800 disabled:opacity-50"
                     >
-                      Recommend Allocation
+                      {busyKey === `rec:${r.request_id}` && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                      {busyKey === `rec:${r.request_id}` ? "Scoring..." : "Recommend Allocation"}
                     </button>
                   )}
                 </div>
@@ -480,24 +590,22 @@ export function CoordinatorDashboard({ user }: { user: AuthUser }) {
                       </span>
                       <div className="flex gap-1.5">
                         <button
-                          onClick={() =>
-                            api
-                              .reviewDuplicateCandidate(user.idToken, r.request_id, d.candidate_request_id, "LEGITIMATE_SEPARATE")
-                              .then(() => handleInspectDuplicates(r))
-                          }
-                          className="rounded-md bg-emerald-600 px-2.5 py-1 font-semibold text-white"
+                          disabled={busyKey !== null}
+                          onClick={() => handleReviewDuplicate(r, d.candidate_request_id, "LEGITIMATE_SEPARATE")}
+                          className="rounded-md bg-emerald-600 px-2.5 py-1 font-semibold text-white disabled:opacity-50"
                         >
-                          Legitimate Separate
+                          {busyKey === `dup-review:${r.request_id}:${d.candidate_request_id}:LEGITIMATE_SEPARATE`
+                            ? "Saving..."
+                            : "Legitimate Separate"}
                         </button>
                         <button
-                          onClick={() =>
-                            api
-                              .reviewDuplicateCandidate(user.idToken, r.request_id, d.candidate_request_id, "CONFIRMED_DUPLICATE")
-                              .then(() => handleInspectDuplicates(r))
-                          }
-                          className="rounded-md bg-rose-600 px-2.5 py-1 font-semibold text-white"
+                          disabled={busyKey !== null}
+                          onClick={() => handleReviewDuplicate(r, d.candidate_request_id, "CONFIRMED_DUPLICATE")}
+                          className="rounded-md bg-rose-600 px-2.5 py-1 font-semibold text-white disabled:opacity-50"
                         >
-                          Confirm Duplicate
+                          {busyKey === `dup-review:${r.request_id}:${d.candidate_request_id}:CONFIRMED_DUPLICATE`
+                            ? "Saving..."
+                            : "Confirm Duplicate"}
                         </button>
                       </div>
                     </div>
@@ -529,18 +637,23 @@ export function CoordinatorDashboard({ user }: { user: AuthUser }) {
                   <p className="text-xs text-slate-600 dark:text-slate-300">{rec.explanation}</p>
                   <div className="flex gap-2">
                     <button
+                      disabled={busyKey !== null}
                       onClick={() => handleReserve(rec, false)}
-                      className="rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
                     >
-                      Approve & Reserve {rec.recommended_qty}
+                      {busyKey === `reserve:${rec.inventory_id}` && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                      {busyKey === `reserve:${rec.inventory_id}`
+                        ? "Reserving..."
+                        : `Approve & Reserve ${rec.recommended_qty}`}
                     </button>
                     <button
+                      disabled={busyKey !== null}
                       onClick={() => {
                         setOverrideQty(rec.recommended_qty);
                         setOverrideReason("");
                         setOverrideModal(rec);
                       }}
-                      className="rounded-lg border border-slate-300 px-3.5 py-1.5 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-300"
+                      className="rounded-lg border border-slate-300 px-3.5 py-1.5 text-xs font-semibold text-slate-700 disabled:opacity-50 dark:border-slate-700 dark:text-slate-300"
                     >
                       Override Quantity
                     </button>
@@ -594,8 +707,13 @@ export function CoordinatorDashboard({ user }: { user: AuthUser }) {
             <input type="number" min={0} value={initQty} onChange={(e) => setInitQty(Number(e.target.value))} className={inputCls} />
             <input type="number" step="any" value={whLat} onChange={(e) => setWhLat(e.target.value)} placeholder="Lat (opt)" className={inputCls} />
             <input type="number" step="any" value={whLng} onChange={(e) => setWhLng(e.target.value)} placeholder="Lng (opt)" className={inputCls} />
-            <button type="submit" className="rounded-xl bg-sky-700 px-3 py-2 text-xs font-bold uppercase tracking-wider text-white hover:bg-sky-800">
-              Add Stock SKU
+            <button
+              type="submit"
+              disabled={busyKey !== null}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-sky-700 px-3 py-2 text-xs font-bold uppercase tracking-wider text-white hover:bg-sky-800 disabled:opacity-50"
+            >
+              {busyKey === "inv:create" && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {busyKey === "inv:create" ? "Adding..." : "Add Stock SKU"}
             </button>
           </form>
 
@@ -626,10 +744,12 @@ export function CoordinatorDashboard({ user }: { user: AuthUser }) {
                         Adjust Stock
                       </button>
                       <button
+                        disabled={busyKey !== null}
                         onClick={() => handleViewMovements(inv.inventory_id)}
-                        className="rounded-lg bg-slate-800 px-3 py-1 text-xs font-semibold text-white dark:bg-slate-700"
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-slate-800 px-3 py-1 text-xs font-semibold text-white disabled:opacity-50 dark:bg-slate-700"
                       >
-                        Movement Ledger
+                        {busyKey === `mov:${inv.inventory_id}` && <Loader2 className="h-3 w-3 animate-spin" />}
+                        {busyKey === `mov:${inv.inventory_id}` ? "Loading..." : "Movement Ledger"}
                       </button>
                     </div>
                   </div>
@@ -703,15 +823,19 @@ export function CoordinatorDashboard({ user }: { user: AuthUser }) {
                     {dc.status === "PENDING_APPROVAL" && (
                       <div className="flex gap-2">
                         <button
-                          onClick={() => api.approveDemandChange(user.idToken, dc.demand_change_id, "APPROVE", "RETURN_REQUIRED").then(refreshAll)}
-                          className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white"
+                          disabled={busyKey !== null}
+                          onClick={() => handleDemandDecision(dc.demand_change_id, "APPROVE")}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50"
                         >
-                          Approve (Return Excess)
+                          {busyKey === `dc:${dc.demand_change_id}:APPROVE` && <Loader2 className="h-3 w-3 animate-spin" />}
+                          {busyKey === `dc:${dc.demand_change_id}:APPROVE` ? "Approving..." : "Approve (Return Excess)"}
                         </button>
                         <button
-                          onClick={() => api.approveDemandChange(user.idToken, dc.demand_change_id, "REJECT").then(refreshAll)}
-                          className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-bold text-white"
+                          disabled={busyKey !== null}
+                          onClick={() => handleDemandDecision(dc.demand_change_id, "REJECT")}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50"
                         >
+                          {busyKey === `dc:${dc.demand_change_id}:REJECT` && <Loader2 className="h-3 w-3 animate-spin" />}
                           Reject
                         </button>
                       </div>
@@ -736,14 +860,12 @@ export function CoordinatorDashboard({ user }: { user: AuthUser }) {
                   <div className="flex gap-2">
                     {d.status === "RETURN_PENDING" && (
                       <button
-                        onClick={() =>
-                          api
-                            .returnDelivery(user.idToken, d.delivery_id, "CONFIRM_RECEIPT", "Physically verified at warehouse")
-                            .then(refreshAll)
-                        }
-                        className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white"
+                        disabled={busyKey !== null}
+                        onClick={() => handleConfirmPhysicalReturn(d.delivery_id)}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50"
                       >
-                        Confirm Physical Return
+                        {busyKey === `ret-confirm:${d.delivery_id}` && <Loader2 className="h-3 w-3 animate-spin" />}
+                        {busyKey === `ret-confirm:${d.delivery_id}` ? "Confirming..." : "Confirm Physical Return"}
                       </button>
                     )}
                     {["PICKED_UP", "OUT_FOR_DELIVERY", "RETURN_PENDING", "TRANSFER_PENDING"].includes(d.status) && (
@@ -790,8 +912,13 @@ export function CoordinatorDashboard({ user }: { user: AuthUser }) {
             <button type="button" onClick={() => setReviewModal(null)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold dark:border-slate-700 dark:text-slate-300">
               Cancel
             </button>
-            <button type="submit" className="rounded-lg bg-sky-700 px-4 py-1.5 text-xs font-bold text-white">
-              Submit Decision
+            <button
+              type="submit"
+              disabled={busyKey === "modal:review"}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-sky-700 px-4 py-1.5 text-xs font-bold text-white disabled:opacity-50"
+            >
+              {busyKey === "modal:review" && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {busyKey === "modal:review" ? "Submitting..." : "Submit Decision"}
             </button>
           </div>
         </form>
@@ -814,7 +941,10 @@ export function CoordinatorDashboard({ user }: { user: AuthUser }) {
           <textarea rows={2} required placeholder="Override reason (required for audit)..." value={overrideReason} onChange={(e) => setOverrideReason(e.target.value)} className={inputCls} />
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setOverrideModal(null)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold dark:border-slate-700 dark:text-slate-300">Cancel</button>
-            <button type="submit" className="rounded-lg bg-emerald-600 px-4 py-1.5 text-xs font-bold text-white">Reserve Override</button>
+            <button type="submit" disabled={busyKey === "modal:override"} className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-1.5 text-xs font-bold text-white disabled:opacity-50">
+              {busyKey === "modal:override" && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {busyKey === "modal:override" ? "Reserving..." : "Reserve Override"}
+            </button>
           </div>
         </form>
       </Modal>
@@ -835,7 +965,10 @@ export function CoordinatorDashboard({ user }: { user: AuthUser }) {
           </select>
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setAssignModal(null)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold dark:border-slate-700 dark:text-slate-300">Cancel</button>
-            <button type="submit" className="rounded-lg bg-sky-700 px-4 py-1.5 text-xs font-bold text-white">Assign & Dispatch</button>
+            <button type="submit" disabled={busyKey === "modal:assign"} className="inline-flex items-center gap-1.5 rounded-lg bg-sky-700 px-4 py-1.5 text-xs font-bold text-white disabled:opacity-50">
+              {busyKey === "modal:assign" && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {busyKey === "modal:assign" ? "Assigning..." : "Assign & Dispatch"}
+            </button>
           </div>
         </form>
       </Modal>
@@ -851,7 +984,10 @@ export function CoordinatorDashboard({ user }: { user: AuthUser }) {
           <input type="text" required value={adjustReason} onChange={(e) => setAdjustReason(e.target.value)} placeholder="Reason (e.g. Donor intake)" className={inputCls} />
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setAdjustModal(null)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold dark:border-slate-700 dark:text-slate-300">Cancel</button>
-            <button type="submit" className="rounded-lg bg-sky-700 px-4 py-1.5 text-xs font-bold text-white">Apply Adjustment</button>
+            <button type="submit" disabled={busyKey === "modal:adjust"} className="inline-flex items-center gap-1.5 rounded-lg bg-sky-700 px-4 py-1.5 text-xs font-bold text-white disabled:opacity-50">
+              {busyKey === "modal:adjust" && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {busyKey === "modal:adjust" ? "Saving..." : "Apply Adjustment"}
+            </button>
           </div>
         </form>
       </Modal>
@@ -867,7 +1003,10 @@ export function CoordinatorDashboard({ user }: { user: AuthUser }) {
           <input type="text" value={transferReason} onChange={(e) => setTransferReason(e.target.value)} placeholder="Transfer reason" className={inputCls} />
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setTransferModal(null)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold dark:border-slate-700 dark:text-slate-300">Cancel</button>
-            <button type="submit" className="rounded-lg bg-indigo-600 px-4 py-1.5 text-xs font-bold text-white">Execute Transfer</button>
+            <button type="submit" disabled={busyKey === "modal:transfer"} className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-1.5 text-xs font-bold text-white disabled:opacity-50">
+              {busyKey === "modal:transfer" && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {busyKey === "modal:transfer" ? "Transferring..." : "Execute Transfer"}
+            </button>
           </div>
         </form>
       </Modal>

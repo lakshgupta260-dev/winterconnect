@@ -258,7 +258,11 @@ export interface PlatformUser {
   active: boolean;
   approval_status?: "PENDING_APPROVAL" | "APPROVED" | "REJECTED";
   availability?: string;
+  phone_number?: string | null;
+  pending_whatsapp_number?: string | null;
+  whatsapp_number?: string | null;
   whatsapp_verified?: boolean;
+  whatsapp_link_status?: "UNLINKED" | "PENDING" | "CONNECTED";
   cognito_provisioned?: boolean;
   active_deliveries_count?: number;
 }

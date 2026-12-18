@@ -279,25 +279,29 @@ export const api = {
 
   // Integrations (WhatsApp & Vapi)
   startWhatsappConnect(token: string, phoneNumber: string) {
-    return requestJson<{ status: string; delivery_mode: string; dev_otp?: string }>("/integrations/meta/connect/start", {
+    return requestJson<{
+      status: "PENDING_CONNECTION";
+      phone_number: string;
+      whatsapp_verified: boolean;
+      whatsapp_link_status: "PENDING";
+      expires_at: string;
+      delivery_mode: string;
+      message: string;
+    }>("/integrations/meta/connect/start", {
       method: "POST",
       token,
       body: { phone_number: phoneNumber },
     });
   },
-  verifyWhatsappConnect(token: string, otp: string) {
-    return requestJson<{ status: string; whatsapp_number: string }>("/integrations/meta/connect/verify", {
-      method: "POST",
-      token,
-      body: { otp },
-    });
-  },
-  triggerVapiCall(token: string, language: "en" | "hi" | "hinglish") {
-    return requestJson<{ status: string; called: boolean; mode: string; message?: string }>("/integrations/vapi/call", {
-      method: "POST",
-      token,
-      body: { consent: true, language },
-    });
+  triggerVapiCall(token: string, language: "auto" | "en" | "hi" | "hinglish" = "auto") {
+    return requestJson<{ status: string; called: boolean; mode: string; language?: string; message?: string }>(
+      "/integrations/vapi/call",
+      {
+        method: "POST",
+        token,
+        body: { consent: true, language },
+      }
+    );
   },
 
   // Auth Self-Registration Profile Sync & Session Verification

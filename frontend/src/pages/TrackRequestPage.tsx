@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { AlertCircle, CheckCircle2, PackageCheck, Search } from "lucide-react";
+import { AlertCircle, CheckCircle2, Loader2, PackageCheck, Search } from "lucide-react";
 import { Modal } from "../components/Modal";
 import { api } from "../services/api";
 import type { PublicTrackingResponse } from "../types/api";
@@ -45,6 +45,7 @@ export function TrackRequestPage() {
   const [confirmMethod, setConfirmMethod] = useState<"CONFIRMATION_CODE" | "VERIFICATION_LINK">("CONFIRMATION_CODE");
   const [confirmedByName, setConfirmedByName] = useState("");
   const [confirmMsg, setConfirmMsg] = useState<string | null>(null);
+  const [confirmSubmitting, setConfirmSubmitting] = useState(false);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -90,6 +91,7 @@ export function TrackRequestPage() {
     e.preventDefault();
     if (!confirmDeliveryId) return;
     setError(null);
+    setConfirmSubmitting(true);
     try {
       await api.confirmReceiptByCode(confirmDeliveryId, confirmCode, confirmedByName, confirmMethod);
       setConfirmMsg(`Receipt confirmed for delivery ${confirmDeliveryId}.`);
@@ -101,6 +103,8 @@ export function TrackRequestPage() {
       setTracking(refreshed);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Confirmation failed.");
+    } finally {
+      setConfirmSubmitting(false);
     }
   }
 
@@ -138,7 +142,7 @@ export function TrackRequestPage() {
             disabled={loading}
             className="inline-flex items-center justify-center gap-2 rounded-xl bg-sky-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-sky-800 disabled:opacity-50"
           >
-            <Search className="h-4 w-4" />
+            {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
             {loading ? "Checking..." : "Track Progress"}
           </button>
         </form>
@@ -291,9 +295,11 @@ export function TrackRequestPage() {
             </button>
             <button
               type="submit"
-              className="rounded-lg bg-emerald-600 px-4 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
+              disabled={confirmSubmitting}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
             >
-              Confirm Delivery
+              {confirmSubmitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {confirmSubmitting ? "Confirming..." : "Confirm Delivery"}
             </button>
           </div>
         </form>

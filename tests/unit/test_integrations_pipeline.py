@@ -1,4 +1,4 @@
-"""Tests for Meta WhatsApp and Vapi Integration Pipelines."""
+"""Tests for Meta WhatsApp interactive linking/webhooks and Vapi auto-language/read-only assistant."""
 
 from __future__ import annotations
 
@@ -7,8 +7,10 @@ import hmac
 import json
 from unittest.mock import MagicMock
 
+import pytest
 from botocore.exceptions import ClientError
 
+from auth.handler import get_me_handler
 from integrations.handler import (
     assistant_readonly_handler,
     meta_connect_start_handler,
@@ -16,11 +18,12 @@ from integrations.handler import (
     meta_webhook_handler,
     vapi_call_handler,
 )
-from integrations.meta_whatsapp import handle_meta_webhook
+from integrations.meta_whatsapp import handle_meta_webhook, start_whatsapp_connect
 from integrations.vapi import initiate_vapi_call
 from relief_requests.handler import create_request_handler
 from shared.auth import Actor
 from shared.db import get_table
+from shared.errors import ExternalServiceError
 
 
 def _auth_event(sub: str, role: str, ngo_id: str = "NGO-A", body: dict | None = None) -> dict:
@@ -51,13 +54,19 @@ def _sign_meta(secret: str, raw_body: str) -> str:
     return "sha256=" + hmac.new(secret.encode("utf-8"), raw_body.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
-def test_whatsapp_otp_verification_and_signed_webhook_flow(aws_mock, monkeypatch):
+def test_whatsapp_interactive_link_and_signed_webhook_flow(aws_mock, monkeypatch):
     monkeypatch.setenv("META_APP_SECRET", "test_meta_app_secret")
     monkeypatch.setenv("META_VERIFY_TOKEN", "test_verify_token")
+    monkeypatch.setenv("META_ACCESS_TOKEN", "live_meta_token")
+    monkeypatch.setenv("META_PHONE_NUMBER_ID", "123456789")
+    monkeypatch.setenv("VAPI_API_KEY", "vapi_key")
+    monkeypatch.setenv("VAPI_ASSISTANT_ID", "asst_1")
+    monkeypatch.setenv("VAPI_PHONE_NUMBER_ID", "ph_1")
 
     _seed_volunteer("vol-1")
+    vol_actor = Actor(user_id="vol-1", email="vol-1@ngo.org", role="volunteer", ngo_id="NGO-A", name="Aman Volunteer", active=True)
 
-    # 1. Meta webhook GET challenge
+    # 1. Meta webhook GET challenge returns raw text/plain hub.challenge
     bad_challenge = meta_webhook_handler(
         {
             "httpMethod": "GET",
@@ -73,21 +82,112 @@ def test_whatsapp_otp_verification_and_signed_webhook_flow(aws_mock, monkeypatch
         }
     )
     assert good_challenge["statusCode"] == 200
+    assert good_challenge["headers"]["Content-Type"] == "text/plain"
     assert good_challenge["body"] == "9988"
 
-    # 2. Volunteer connects & verifies WhatsApp number via OTP
-    start_resp = meta_connect_start_handler(
-        _auth_event("vol-1", "volunteer", body={"phone_number": "+919876543210"})
+    # 2. Meta API failure during connect rolls back PENDING and never marks connected
+    with pytest.raises(ExternalServiceError):
+        start_whatsapp_connect(
+            {"phone_number": "+919876543210"},
+            actor=vol_actor,
+            http_post=lambda url, hdrs, body: {"error": {"message": "Invalid phone number"}},
+        )
+    me_after_fail = json.loads(get_me_handler(_auth_event("vol-1", "volunteer"))["body"])
+    assert me_after_fail["whatsapp_verified"] is False
+    assert me_after_fail["whatsapp_link_status"] == "UNLINKED"
+
+    # 3. Successful interactive WhatsApp connect starts PENDING (no OTP generated or exposed)
+    outbound_msgs = []
+    start_res = start_whatsapp_connect(
+        {"phone_number": "+919876543210"},
+        actor=vol_actor,
+        http_post=lambda url, hdrs, body: outbound_msgs.append((url, body)) or {"messages": [{"id": "wamid.out.1"}]},
     )
-    assert start_resp["statusCode"] == 200
-    otp = json.loads(start_resp["body"])["dev_otp"]
+    assert start_res["status"] == "PENDING_CONNECTION"
+    assert start_res["whatsapp_verified"] is False
+    assert start_res["whatsapp_link_status"] == "PENDING"
+    assert "dev_otp" not in start_res
+    assert len(outbound_msgs) == 1
+    sent_payload = outbound_msgs[0][1]
+    assert sent_payload["type"] == "interactive"
+    link_btn_id = sent_payload["interactive"]["action"]["buttons"][0]["reply"]["id"]
+    assert link_btn_id.startswith("LINK:vol-1:")
 
-    bad_otp = meta_connect_verify_handler(_auth_event("vol-1", "volunteer", body={"otp": "000000"}))
-    assert bad_otp["statusCode"] == 403
+    # Legacy OTP verify endpoint is disabled
+    otp_disabled = meta_connect_verify_handler(_auth_event("vol-1", "volunteer", body={"otp": "123456"}))
+    assert otp_disabled["statusCode"] == 400
 
-    ok_verify = meta_connect_verify_handler(_auth_event("vol-1", "volunteer", body={"otp": otp}))
-    assert ok_verify["statusCode"] == 200
-    assert json.loads(ok_verify["body"])["whatsapp_verified"] is True
+    # Before WhatsApp reply confirmation, /auth/me remains PENDING and sender cannot query tasks
+    me_pending = json.loads(get_me_handler(_auth_event("vol-1", "volunteer"))["body"])
+    assert me_pending["whatsapp_verified"] is False
+    assert me_pending["whatsapp_link_status"] == "PENDING"
+
+    # 4. Spoofed sender trying to confirm someone else's link token is rejected
+    spoof_payload = json.dumps(
+        {
+            "entry": [
+                {
+                    "changes": [
+                        {
+                            "value": {
+                                "messages": [
+                                    {
+                                        "id": "wamid.spoof",
+                                        "from": "911111111111",
+                                        "type": "interactive",
+                                        "interactive": {"type": "button_reply", "button_reply": {"id": link_btn_id, "title": "Confirm & Link"}},
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                }
+            ]
+        }
+    )
+    spoof_res = handle_meta_webhook(
+        spoof_payload,
+        {"X-Hub-Signature-256": _sign_meta("test_meta_app_secret", spoof_payload)},
+        http_post=lambda url, hdrs, body: outbound_msgs.append((url, body)) or {"messages": [{"id": "wamid.out.spoof"}]},
+    )
+    assert spoof_res["processed"][0]["outcome"] == "LINK_REJECTED"
+
+    # 5. Matching sender taps "Confirm & Link" -> account transitions to CONNECTED and receives 3-button menu
+    confirm_payload = json.dumps(
+        {
+            "entry": [
+                {
+                    "changes": [
+                        {
+                            "value": {
+                                "messages": [
+                                    {
+                                        "id": "wamid.link.1",
+                                        "from": "919876543210",
+                                        "type": "interactive",
+                                        "interactive": {"type": "button_reply", "button_reply": {"id": link_btn_id, "title": "Confirm & Link"}},
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                }
+            ]
+        }
+    )
+    confirm_res = handle_meta_webhook(
+        confirm_payload,
+        {"X-Hub-Signature-256": _sign_meta("test_meta_app_secret", confirm_payload)},
+        http_post=lambda url, hdrs, body: outbound_msgs.append((url, body)) or {"messages": [{"id": "wamid.out.2"}]},
+    )
+    assert confirm_res["processed"][0]["outcome"] == "ACCOUNT_LINKED"
+    assert confirm_res["processed"][0]["whatsapp_link_status"] == "CONNECTED"
+    menu_buttons = outbound_msgs[-1][1]["interactive"]["action"]["buttons"]
+    assert [b["reply"]["title"] for b in menu_buttons] == ["View Assigned Tasks", "Delivery Details", "Call AI Assistant"]
+
+    me_connected = json.loads(get_me_handler(_auth_event("vol-1", "volunteer"))["body"])
+    assert me_connected["whatsapp_verified"] is True
+    assert me_connected["whatsapp_link_status"] == "CONNECTED"
 
     # Seed one assigned delivery for vol-1
     get_table("WinterConnect_Deliveries_test").put_item(
@@ -97,25 +197,33 @@ def test_whatsapp_otp_verification_and_signed_webhook_flow(aws_mock, monkeypatch
             "delivery_id": "DL-10",
             "request_id": "WR-101",
             "volunteer_id": "vol-1",
+            "category": "BLANKETS",
             "status": "ASSIGNED",
             "status_created_sk": "ASSIGNED#2026-12-17T00:00:00+00:00",
             "quantity": 10,
             "dropoff_location": "Kashmere Gate",
+            "pickup_instructions": "Gate 2 Warehouse",
             "created_at": "2026-12-17T00:00:00+00:00",
         }
     )
 
-    # 3. Invalid Meta webhook signature rejected
-    webhook_payload = json.dumps(
+    # 6. Invalid Meta webhook signature rejected
+    tasks_payload = json.dumps(
         {
             "entry": [
                 {
                     "changes": [
                         {
                             "value": {
+                                "statuses": [{"id": "wamid.out.2", "status": "delivered"}],
                                 "messages": [
-                                    {"id": "wamid.1", "from": "919876543210", "text": {"body": "TASKS"}}
-                                ]
+                                    {
+                                        "id": "wamid.1",
+                                        "from": "919876543210",
+                                        "type": "interactive",
+                                        "interactive": {"type": "button_reply", "button_reply": {"id": "MENU_TASKS", "title": "View Assigned Tasks"}},
+                                    }
+                                ],
                             }
                         }
                     ]
@@ -124,27 +232,95 @@ def test_whatsapp_otp_verification_and_signed_webhook_flow(aws_mock, monkeypatch
         }
     )
     bad_sig_resp = meta_webhook_handler(
-        {"httpMethod": "POST", "headers": {"X-Hub-Signature-256": "sha256=deadbeef"}, "body": webhook_payload}
+        {"httpMethod": "POST", "headers": {"X-Hub-Signature-256": "sha256=deadbeef"}, "body": tasks_payload}
     )
     assert bad_sig_resp["statusCode"] == 403
 
-    # 4. Valid signature lists tasks for verified volunteer
-    sig = _sign_meta("test_meta_app_secret", webhook_payload)
-    ok_hook = meta_webhook_handler(
-        {"httpMethod": "POST", "headers": {"X-Hub-Signature-256": sig}, "body": webhook_payload}
+    # 7. Valid signature lists tasks for verified volunteer & acks statuses callback
+    sig = _sign_meta("test_meta_app_secret", tasks_payload)
+    ok_hook = handle_meta_webhook(
+        tasks_payload,
+        {"X-Hub-Signature-256": sig},
+        http_post=lambda url, hdrs, body: outbound_msgs.append((url, body)) or {"messages": [{"id": "wamid.out.3"}]},
     )
-    assert ok_hook["statusCode"] == 200
-    proc = json.loads(ok_hook["body"])["processed"]
-    assert proc[0]["outcome"] == "TASKS_LISTED"
-    assert len(proc[0]["tasks"]) == 1
+    assert ok_hook["processed"][0]["outcome"] == "STATUS_CALLBACK_ACK"
+    assert ok_hook["processed"][1]["outcome"] == "TASKS_LISTED"
+    assert len(ok_hook["processed"][1]["tasks"]) == 1
+    assert "DL-10" in outbound_msgs[-1][1]["text"]["body"]
 
-    # 5. Duplicate webhook event ID ignored
-    dup_hook = meta_webhook_handler(
-        {"httpMethod": "POST", "headers": {"X-Hub-Signature-256": sig}, "body": webhook_payload}
+    # 8. Duplicate webhook event ID ignored
+    dup_hook = handle_meta_webhook(
+        tasks_payload,
+        {"X-Hub-Signature-256": sig},
+        http_post=lambda url, hdrs, body: outbound_msgs.append((url, body)) or {"messages": [{"id": "wamid.out.dup"}]},
     )
-    assert json.loads(dup_hook["body"])["processed"][0]["outcome"] == "DUPLICATE_IGNORED"
+    assert dup_hook["processed"][1]["outcome"] == "DUPLICATE_IGNORED"
 
-    # 6. Unregistered number receives NO operational data
+    # 9. Interactive "Delivery Details" and "Call AI Assistant" replies
+    details_payload = json.dumps(
+        {
+            "entry": [
+                {
+                    "changes": [
+                        {
+                            "value": {
+                                "messages": [
+                                    {
+                                        "id": "wamid.det.1",
+                                        "from": "919876543210",
+                                        "type": "interactive",
+                                        "interactive": {"type": "button_reply", "button_reply": {"id": "MENU_DETAILS", "title": "Delivery Details"}},
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                }
+            ]
+        }
+    )
+    det_res = handle_meta_webhook(
+        details_payload,
+        {"X-Hub-Signature-256": _sign_meta("test_meta_app_secret", details_payload)},
+        http_post=lambda url, hdrs, body: outbound_msgs.append((url, body)) or {"messages": [{"id": "wamid.out.4"}]},
+    )
+    assert det_res["processed"][0]["outcome"] == "DETAILS_FETCHED"
+    assert det_res["processed"][0]["delivery"]["delivery_id"] == "DL-10"
+
+    vapi_calls = []
+    call_ai_payload = json.dumps(
+        {
+            "entry": [
+                {
+                    "changes": [
+                        {
+                            "value": {
+                                "messages": [
+                                    {
+                                        "id": "wamid.ai.1",
+                                        "from": "919876543210",
+                                        "type": "interactive",
+                                        "interactive": {"type": "button_reply", "button_reply": {"id": "MENU_CALL_AI", "title": "Call AI Assistant"}},
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                }
+            ]
+        }
+    )
+    call_ai_res = handle_meta_webhook(
+        call_ai_payload,
+        {"X-Hub-Signature-256": _sign_meta("test_meta_app_secret", call_ai_payload)},
+        http_post=lambda url, hdrs, body: outbound_msgs.append((url, body)) or {"messages": [{"id": "wamid.out.5"}]},
+        vapi_http_post=lambda url, hdrs, body: vapi_calls.append(body) or {"id": "call_from_wa_1"},
+    )
+    assert call_ai_res["processed"][0]["outcome"] == "VAPI_CALL_TRIGGERED"
+    assert len(vapi_calls) == 1
+    assert vapi_calls[0]["assistantOverrides"]["transcriber"]["language"] == "multi"
+
+    # 10. Unregistered number receives NO operational data
     unreg_payload = json.dumps(
         {
             "entry": [
@@ -163,45 +339,15 @@ def test_whatsapp_otp_verification_and_signed_webhook_flow(aws_mock, monkeypatch
         }
     )
     unreg_sig = _sign_meta("test_meta_app_secret", unreg_payload)
-    unreg_resp = meta_webhook_handler(
-        {"httpMethod": "POST", "headers": {"X-Hub-Signature-256": unreg_sig}, "body": unreg_payload}
+    unreg_resp = handle_meta_webhook(
+        unreg_payload,
+        {"X-Hub-Signature-256": unreg_sig},
+        http_post=lambda url, hdrs, body: outbound_msgs.append((url, body)) or {"messages": [{"id": "wamid.out.6"}]},
     )
-    assert json.loads(unreg_resp["body"])["processed"][0]["outcome"] == "UNREGISTERED_REJECTED"
-
-    # 7. When live Meta credentials are set, webhook sends formatted outbound WhatsApp reply
-    monkeypatch.setenv("META_ACCESS_TOKEN", "live_meta_token")
-    monkeypatch.setenv("META_PHONE_NUMBER_ID", "123456789")
-    sent_messages = []
-    menu_payload = json.dumps(
-        {
-            "entry": [
-                {
-                    "changes": [
-                        {
-                            "value": {
-                                "messages": [
-                                    {"id": "wamid.3", "from": "919876543210", "text": {"body": "TASKS"}}
-                                ]
-                            }
-                        }
-                    ]
-                }
-            ]
-        }
-    )
-    menu_sig = _sign_meta("test_meta_app_secret", menu_payload)
-    live_res = handle_meta_webhook(
-        menu_payload,
-        {"X-Hub-Signature-256": menu_sig},
-        http_post=lambda url, hdrs, body: sent_messages.append((url, body)) or {"messages": [{"id": "out.1"}]},
-    )
-    assert live_res["processed"][0]["reply_delivery_mode"] == "LIVE"
-    assert len(sent_messages) == 1
-    assert sent_messages[0][1]["to"] == "919876543210"
-    assert "DL-10" in sent_messages[0][1]["text"]["body"]
+    assert unreg_resp["processed"][0]["outcome"] == "UNREGISTERED_REJECTED"
 
 
-def test_vapi_outbound_call_validation_and_readonly_assistant(aws_mock, monkeypatch):
+def test_vapi_outbound_call_auto_language_and_readonly_assistant(aws_mock, monkeypatch):
     monkeypatch.setenv("VAPI_SERVICE_SECRET", "vapi_secret_123")
     fake_bedrock = MagicMock()
     fake_bedrock.converse.side_effect = ClientError({"Error": {"Code": "ThrottlingException"}}, "Converse")
@@ -213,24 +359,52 @@ def test_vapi_outbound_call_validation_and_readonly_assistant(aws_mock, monkeypa
     no_consent = vapi_call_handler(_auth_event("vol-2", "volunteer", body={"consent": False}))
     assert no_consent["statusCode"] == 400
 
-    # Without live Vapi credentials, clearly reports MOCKED_NO_CREDENTIALS (never claims real call placed)
-    no_creds = vapi_call_handler(_auth_event("vol-2", "volunteer", body={"consent": True, "language": "hinglish"}))
+    # Without live Vapi credentials, clearly reports MOCKED_NO_CREDENTIALS and defaults to auto
+    no_creds = vapi_call_handler(_auth_event("vol-2", "volunteer", body={"consent": True}))
     assert no_creds["statusCode"] == 200
-    assert json.loads(no_creds["body"])["called"] is False
-    assert json.loads(no_creds["body"])["mode"] == "MOCKED_NO_CREDENTIALS"
+    no_creds_body = json.loads(no_creds["body"])
+    assert no_creds_body["called"] is False
+    assert no_creds_body["mode"] == "MOCKED_NO_CREDENTIALS"
+    assert no_creds_body["language"] == "auto"
 
-    # With credentials + mock HTTP client, initiates outbound call
+    # With credentials + mock HTTP client, initiates auto-multilingual outbound call
     monkeypatch.setenv("VAPI_API_KEY", "vapi_key")
     monkeypatch.setenv("VAPI_ASSISTANT_ID", "asst_1")
     monkeypatch.setenv("VAPI_PHONE_NUMBER_ID", "ph_1")
     actor = Actor(user_id="vol-2", email="v2@ngo.org", role="volunteer", ngo_id="NGO-A", name="Vol2", active=True)
+    captured = []
     call_res = initiate_vapi_call(
-        {"consent": True, "language": "hi"},
+        {"consent": True},
         actor=actor,
-        http_post=lambda url, hdrs, body: {"id": "call_mock_1"},
+        http_post=lambda url, hdrs, body: captured.append(body) or {"id": "call_mock_auto"},
     )
     assert call_res["called"] is True
-    assert call_res["call_id"] == "call_mock_1"
+    assert call_res["call_id"] == "call_mock_auto"
+    assert call_res["language"] == "auto"
+    assert captured[0]["assistantOverrides"]["transcriber"] == {
+        "provider": "deepgram",
+        "model": "nova-2",
+        "language": "multi",
+    }
+    assert captured[0]["assistantOverrides"]["variableValues"]["auto_language_switch"] is True
+
+    # Vapi HTTP error response raises clear ExternalServiceError
+    import io
+    import urllib.error
+    monkeypatch.setattr(
+        "urllib.request.urlopen",
+        lambda req, timeout=10: (_ for _ in ()).throw(
+            urllib.error.HTTPError(
+                req.full_url,
+                400,
+                "Bad Request",
+                {},
+                io.BytesIO(b'{"message":"Invalid Vapi assistantId"}'),
+            )
+        ),
+    )
+    with pytest.raises(ExternalServiceError, match="Invalid Vapi assistantId"):
+        initiate_vapi_call({"consent": True}, actor=actor)
 
     # Create a request and verify read-only assistant endpoints
     req_data = json.loads(
@@ -261,12 +435,14 @@ def test_vapi_outbound_call_validation_and_readonly_assistant(aws_mock, monkeypa
     )
     assert write_attempt["statusCode"] == 405
 
-    # Read-only summary and request status succeed
+    # Read-only summary and request status succeed with speech-friendly spoken_summary
     summary_resp = assistant_readonly_handler(
         {"httpMethod": "GET", "resource": "/assistant/summary", "headers": {"X-Vapi-Secret": "vapi_secret_123"}}
     )
     assert summary_resp["statusCode"] == 200
-    assert json.loads(summary_resp["body"])["read_only"] is True
+    summary_body = json.loads(summary_resp["body"])
+    assert summary_body["read_only"] is True
+    assert "spoken_summary" in summary_body
 
     req_resp = assistant_readonly_handler(
         {
@@ -277,4 +453,6 @@ def test_vapi_outbound_call_validation_and_readonly_assistant(aws_mock, monkeypa
         }
     )
     assert req_resp["statusCode"] == 200
-    assert json.loads(req_resp["body"])["request_id"] == req_id
+    req_body = json.loads(req_resp["body"])
+    assert req_body["request_id"] == req_id
+    assert "spoken_summary" in req_body

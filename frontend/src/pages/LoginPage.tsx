@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { AlertCircle, ArrowRight, Building2, CheckCircle2, MailCheck, Shield, Truck } from "lucide-react";
+import { AlertCircle, ArrowRight, Building2, CheckCircle2, Loader2, MailCheck, Shield, Truck } from "lucide-react";
 import { useAuth } from "../hooks/useAuth";
 import type { UserRole } from "../types/api";
 
@@ -219,37 +219,37 @@ export function LoginPage({ onSuccess, onGoPublicRequest, onGoTrack }: LoginPage
             <button
               type="button"
               onClick={onGoPublicRequest}
-              className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-800 shadow-sm transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
+              className="group inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-800 shadow-sm transition-all duration-200 hover:border-sky-400 hover:bg-sky-50/60 hover:shadow-md dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:border-sky-500/60 dark:hover:bg-slate-800"
             >
               Submit Public Request (No Login)
-              <ArrowRight className="h-4 w-4" />
+              <ArrowRight className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-1" />
             </button>
           )}
           {onGoTrack && (
             <button
               type="button"
               onClick={onGoTrack}
-              className="rounded-xl px-4 py-2.5 text-sm font-semibold text-sky-700 hover:bg-sky-50 dark:text-sky-400 dark:hover:bg-sky-950/50"
+              className="rounded-xl border border-transparent px-4 py-2.5 text-sm font-semibold text-sky-700 transition-all duration-200 hover:border-sky-200 hover:bg-sky-50 hover:shadow-sm dark:text-sky-400 dark:hover:border-sky-800 dark:hover:bg-sky-950/50"
             >
               Track Existing Request
             </button>
           )}
         </div>
 
-        <div className="grid grid-cols-3 gap-6 border-t border-slate-200 pt-6 dark:border-slate-800">
-          <div>
+        <div className="grid grid-cols-3 gap-4 border-t border-slate-200 pt-6 dark:border-slate-800">
+          <div className="rounded-xl border border-transparent p-2.5 transition-all duration-200 hover:-translate-y-0.5 hover:border-slate-200 hover:bg-white/70 hover:shadow-sm dark:hover:border-slate-800 dark:hover:bg-slate-900/60">
             <div className="text-2xl font-extrabold text-slate-900 dark:text-white">6-Bucket</div>
             <div className="mt-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
               ACID Inventory Ledger
             </div>
           </div>
-          <div>
+          <div className="rounded-xl border border-transparent p-2.5 transition-all duration-200 hover:-translate-y-0.5 hover:border-slate-200 hover:bg-white/70 hover:shadow-sm dark:hover:border-slate-800 dark:hover:bg-slate-900/60">
             <div className="text-2xl font-extrabold text-slate-900 dark:text-white">Bedrock</div>
             <div className="mt-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
               AI Urgency Triage
             </div>
           </div>
-          <div>
+          <div className="rounded-xl border border-transparent p-2.5 transition-all duration-200 hover:-translate-y-0.5 hover:border-slate-200 hover:bg-white/70 hover:shadow-sm dark:hover:border-slate-800 dark:hover:bg-slate-900/60">
             <div className="text-2xl font-extrabold text-slate-900 dark:text-white">Verified</div>
             <div className="mt-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
               Recipient Confirmation
@@ -262,14 +262,14 @@ export function LoginPage({ onSuccess, onGoPublicRequest, onGoTrack }: LoginPage
       <div className="lg:col-span-5">
         <div className="rounded-2xl border border-slate-200 bg-white p-7 shadow-xl dark:border-slate-800 dark:bg-slate-900">
           {/* Segmented Tab Switcher matching PartVision reference */}
-          <div className="mb-6 grid grid-cols-2 rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-800 dark:bg-slate-950">
+          <div className="mb-6 grid grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-800 dark:bg-slate-950">
             <button
               type="button"
               onClick={() => switchTab("signin")}
-              className={`rounded-lg py-2 text-xs font-bold tracking-wider transition ${
+              className={`rounded-lg py-2 text-xs font-bold tracking-wider transition-all duration-200 hover:scale-[1.03] active:scale-[0.97] ${
                 tab === "signin"
                   ? "bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-sky-400"
-                  : "text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+                  : "text-slate-500 hover:bg-white/60 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-900 dark:hover:text-slate-200"
               }`}
             >
               SIGN IN
@@ -277,10 +277,10 @@ export function LoginPage({ onSuccess, onGoPublicRequest, onGoTrack }: LoginPage
             <button
               type="button"
               onClick={() => switchTab("signup")}
-              className={`rounded-lg py-2 text-xs font-bold tracking-wider transition ${
+              className={`rounded-lg py-2 text-xs font-bold tracking-wider transition-all duration-200 hover:scale-[1.03] active:scale-[0.97] ${
                 tab === "signup"
                   ? "bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-sky-400"
-                  : "text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+                  : "text-slate-500 hover:bg-white/60 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-900 dark:hover:text-slate-200"
               }`}
             >
               CREATE PROFILE
@@ -320,13 +320,13 @@ export function LoginPage({ onSuccess, onGoPublicRequest, onGoTrack }: LoginPage
                       key={opt.role}
                       type="button"
                       onClick={() => handleSelectRole(opt.role, opt.demoEmail)}
-                      className={`flex flex-col items-center gap-1.5 rounded-xl border p-2.5 text-center transition ${
+                      className={`group flex flex-col items-center gap-1.5 rounded-xl border p-2.5 text-center transition-all duration-200 hover:-translate-y-0.5 hover:scale-[1.03] hover:shadow-md active:scale-[0.97] ${
                         active
-                          ? "border-sky-600 bg-sky-50 text-sky-800 shadow-sm dark:border-sky-400 dark:bg-sky-950/60 dark:text-sky-300"
-                          : "border-slate-200 bg-slate-50/50 text-slate-600 hover:border-slate-300 dark:border-slate-700 dark:bg-slate-800/40 dark:text-slate-400"
+                          ? "border-sky-600 bg-sky-50 text-sky-800 shadow-sm ring-2 ring-sky-500/20 dark:border-sky-400 dark:bg-sky-950/60 dark:text-sky-300"
+                          : "border-slate-200 bg-slate-50/50 text-slate-600 hover:border-sky-300 hover:bg-white hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800/40 dark:text-slate-400 dark:hover:border-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-200"
                       }`}
                     >
-                      <Icon className="h-4 w-4" />
+                      <Icon className="h-4 w-4 transition-transform duration-200 group-hover:scale-110" />
                       <span className="text-[11px] font-bold leading-tight">{opt.label}</span>
                     </button>
                   );
@@ -361,10 +361,11 @@ export function LoginPage({ onSuccess, onGoPublicRequest, onGoTrack }: LoginPage
                 <button
                   type="submit"
                   disabled={loading || (!cognitoConfigured && !localDevMode)}
-                  className="flex w-full items-center justify-center gap-2 rounded-lg bg-sky-700 px-4 py-3 text-sm font-bold tracking-wide text-white shadow-sm transition hover:bg-sky-800 disabled:opacity-50 dark:bg-sky-600 dark:hover:bg-sky-500"
+                  className="group flex w-full items-center justify-center gap-2 rounded-lg bg-sky-700 px-4 py-3 text-sm font-bold tracking-wide text-white shadow-sm transition-all duration-200 hover:bg-sky-800 hover:shadow-md disabled:opacity-50 dark:bg-sky-600 dark:hover:bg-sky-500"
                 >
+                  {loading && <Loader2 className="h-4 w-4 animate-spin" />}
                   {loading ? "Authenticating..." : `SIGN IN AS ${selectedRole.toUpperCase()}`}
-                  <ArrowRight className="h-4 w-4" />
+                  {!loading && <ArrowRight className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-1" />}
                 </button>
               </form>
 
@@ -409,8 +410,9 @@ export function LoginPage({ onSuccess, onGoPublicRequest, onGoTrack }: LoginPage
                 disabled={loading}
                 className="flex w-full items-center justify-center gap-2 rounded-lg bg-sky-700 px-4 py-3 text-sm font-bold tracking-wide text-white shadow-sm transition hover:bg-sky-800 disabled:opacity-50 dark:bg-sky-600 dark:hover:bg-sky-500"
               >
+                {loading && <Loader2 className="h-4 w-4 animate-spin" />}
                 {loading ? "Verifying & Activating..." : "VERIFY & ENTER WORKSPACE"}
-                <ArrowRight className="h-4 w-4" />
+                {!loading && <ArrowRight className="h-4 w-4" />}
               </button>
 
               <div className="flex items-center justify-between pt-1 text-xs">
@@ -517,6 +519,7 @@ export function LoginPage({ onSuccess, onGoPublicRequest, onGoTrack }: LoginPage
                 disabled={loading || !cognitoConfigured}
                 className="flex w-full items-center justify-center gap-2 rounded-lg bg-sky-700 px-4 py-3 text-sm font-bold tracking-wide text-white shadow-sm transition hover:bg-sky-800 disabled:opacity-50 dark:bg-sky-600 dark:hover:bg-sky-500"
               >
+                {loading && <Loader2 className="h-4 w-4 animate-spin" />}
                 {loading ? "Creating Profile..." : "CREATE PROFILE"}
               </button>
 

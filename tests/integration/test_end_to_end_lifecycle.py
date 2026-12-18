@@ -19,10 +19,10 @@ from deliveries.handler import (
 )
 from integrations.handler import (
     assistant_readonly_handler,
-    meta_connect_start_handler,
-    meta_connect_verify_handler,
     meta_webhook_handler,
 )
+from integrations.meta_whatsapp import handle_meta_webhook, start_whatsapp_connect
+from shared.auth import Actor
 from inventory.constants import verify_reconciliation_invariant
 from inventory.handler import create_inventory_handler, list_movements_handler
 from inventory.service import get_inventory_item
@@ -84,9 +84,49 @@ def test_full_end_to_end_request_to_whatsapp_delivery_vapi_and_confirmation(aws_
             }
         )
 
-    # 1. Volunteer connects & verifies WhatsApp number
-    otp_res = json.loads(meta_connect_start_handler(_auth("vol-1", "volunteer", body={"phone_number": "+919811112222"}))["body"])
-    assert meta_connect_verify_handler(_auth("vol-1", "volunteer", body={"otp": otp_res["dev_otp"]}))["statusCode"] == 200
+    # 1. Volunteer connects & confirms WhatsApp via interactive link (no OTP)
+    monkeypatch.setenv("META_ACCESS_TOKEN", "e2e_meta_token")
+    monkeypatch.setenv("META_PHONE_NUMBER_ID", "123456789")
+    sent_wa = []
+    vol_actor = Actor(user_id="vol-1", email="vol-1@ngo.org", role="volunteer", ngo_id="NGO-A", name="vol-1", active=True)
+    start_res = start_whatsapp_connect(
+        {"phone_number": "+919811112222"},
+        actor=vol_actor,
+        http_post=lambda url, hdrs, body: sent_wa.append(body) or {"messages": [{"id": "wamid.out.0"}]},
+    )
+    assert start_res["status"] == "PENDING_CONNECTION"
+    link_btn_id = sent_wa[0]["interactive"]["action"]["buttons"][0]["reply"]["id"]
+    link_hook_body = json.dumps(
+        {
+            "entry": [
+                {
+                    "changes": [
+                        {
+                            "value": {
+                                "messages": [
+                                    {
+                                        "id": "wamid.e2e.link",
+                                        "from": "919811112222",
+                                        "type": "interactive",
+                                        "interactive": {"type": "button_reply", "button_reply": {"id": link_btn_id, "title": "Confirm & Link"}},
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                }
+            ]
+        }
+    )
+    link_res = handle_meta_webhook(
+        link_hook_body,
+        {"X-Hub-Signature-256": _sign_meta("e2e_meta_secret", link_hook_body)},
+        http_post=lambda url, hdrs, body: sent_wa.append(body) or {"messages": [{"id": "wamid.out.1"}]},
+    )
+    assert link_res["processed"][0]["outcome"] == "ACCOUNT_LINKED"
+    # Switch back to non-live credentials so subsequent handler calls stay 100% offline
+    monkeypatch.delenv("META_ACCESS_TOKEN", raising=False)
+    monkeypatch.delenv("META_PHONE_NUMBER_ID", raising=False)
 
     # 2. Coordinator creates warehouse inventory (25 blankets)
     inv_id = json.loads(
