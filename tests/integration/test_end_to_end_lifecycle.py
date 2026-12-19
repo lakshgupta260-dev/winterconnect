@@ -171,22 +171,38 @@ def test_full_end_to_end_request_to_whatsapp_delivery_vapi_and_confirmation(aws_
     assert hook_resp["statusCode"] == 200
     assert json.loads(hook_resp["body"])["processed"][0]["outcome"] == "DETAILS_FETCHED"
 
-    for next_status in ("PICKED_UP", "OUT_FOR_DELIVERY", "DELIVERED"):
+    for next_status in ("PICKED_UP", "OUT_FOR_DELIVERY"):
         tr_resp = transition_delivery_handler(
             _auth("vol-1", "volunteer", body={"status": next_status}, path_params={"id": deliv_id})
         )
         assert tr_resp["statusCode"] == 200
 
-    # 8. Vapi read-only assistant inspects live deliveries via trusted verified phone context
-    vapi_delivs = assistant_readonly_handler(
+    # 8. Vapi read-only assistant inspects live pending deliveries via trusted verified phone context
+    vapi_pending = assistant_readonly_handler(
         {
             "httpMethod": "GET",
             "resource": "/assistant/deliveries",
             "headers": {"X-Vapi-Secret": "e2e_vapi_secret", "X-Customer-Phone": "+919811112222"},
         }
     )
-    assert vapi_delivs["statusCode"] == 200
-    assert json.loads(vapi_delivs["body"])["deliveries"][0]["status"] == "DELIVERED"
+    assert vapi_pending["statusCode"] == 200
+    assert json.loads(vapi_pending["body"])["deliveries"][0]["status"] == "OUT_FOR_DELIVERY"
+
+    tr_deliv = transition_delivery_handler(
+        _auth("vol-1", "volunteer", body={"status": "DELIVERED"}, path_params={"id": deliv_id})
+    )
+    assert tr_deliv["statusCode"] == 200
+
+    # Completed DELIVERED deliveries are excluded from default pending deliveries list
+    vapi_after_deliv = assistant_readonly_handler(
+        {
+            "httpMethod": "GET",
+            "resource": "/assistant/deliveries",
+            "headers": {"X-Vapi-Secret": "e2e_vapi_secret", "X-Customer-Phone": "+919811112222"},
+        }
+    )
+    assert vapi_after_deliv["statusCode"] == 200
+    assert json.loads(vapi_after_deliv["body"])["deliveries"] == []
 
     # 9. Recipient confirms receipt independently
     assert (

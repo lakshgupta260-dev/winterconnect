@@ -136,7 +136,8 @@ def assistant_readonly_handler(event: dict[str, Any], _context: Any = None) -> d
         if resource.endswith("/inventory"):
             return ok(assistant_get_inventory(category=qs.get("category"), caller=caller))
         if resource.endswith("/deliveries"):
-            return ok(assistant_get_deliveries(caller=caller))
+            include_completed = str(qs.get("include_completed", "")).lower() == "true"
+            return ok(assistant_get_deliveries(caller=caller, include_completed=include_completed))
 
         raise ValidationError("Unknown assistant resource.")
     except Exception as exc:  # noqa: BLE001

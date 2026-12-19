@@ -541,7 +541,10 @@ def _require_volunteer_caller(caller: dict[str, Any]) -> str:
     return str(caller["user_id"])
 
 
-def assistant_get_deliveries(*, caller: dict[str, Any]) -> dict[str, Any]:
+_ACTIVE_DELIVERY_STATUSES = {"ASSIGNED", "PICKED_UP", "OUT_FOR_DELIVERY", "RETURN_PENDING"}
+
+
+def assistant_get_deliveries(*, caller: dict[str, Any], include_completed: bool = False) -> dict[str, Any]:
     """Read-only pending/active delivery summary strictly scoped to the authenticated call's volunteer."""
     volunteer_id = _require_volunteer_caller(caller)
     table = get_table(settings.deliveries_table)
@@ -550,6 +553,8 @@ def assistant_get_deliveries(*, caller: dict[str, Any]) -> dict[str, Any]:
         KeyConditionExpression=Key("volunteer_id").eq(volunteer_id),
     )
     items = from_decimal(resp.get("Items", []))
+    if not include_completed:
+        items = [d for d in items if d.get("status") in _ACTIVE_DELIVERY_STATUSES]
 
     deliveries = [
         {
@@ -563,11 +568,16 @@ def assistant_get_deliveries(*, caller: dict[str, Any]) -> dict[str, Any]:
         }
         for d in items
     ]
+    spoken = (
+        f"You have {len(deliveries)} pending delivery task(s)."
+        if deliveries
+        else "You have no pending delivery tasks assigned right now."
+    )
     return {
         "read_only": True,
         "volunteer_id": volunteer_id,
         "deliveries": deliveries,
-        "spoken_summary": f"You have {len(deliveries)} assigned delivery record(s).",
+        "spoken_summary": spoken,
     }
 
 

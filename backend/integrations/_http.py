@@ -57,10 +57,16 @@ def post_json_with_retries(
                     raise ExternalServiceError(f"{service_name} API error: {detail}")
                 return resp if isinstance(resp, dict) else {"raw": resp}
 
+            req_headers = dict(headers or {})
+            if not any(k.lower() == "user-agent" for k in req_headers):
+                req_headers["User-Agent"] = "WinterConnect/1.0"
+            if not any(k.lower() == "accept" for k in req_headers):
+                req_headers["Accept"] = "application/json"
+
             req = urllib.request.Request(
                 url,
                 data=json.dumps(payload).encode("utf-8"),
-                headers=headers,
+                headers=req_headers,
                 method="POST",
             )
             with urllib.request.urlopen(req, timeout=timeout_s) as res:

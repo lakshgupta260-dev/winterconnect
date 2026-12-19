@@ -572,9 +572,11 @@ def _list_volunteer_tasks_summary(volunteer_id: str) -> list[dict[str, Any]]:
         {
             "delivery_id": d["delivery_id"],
             "request_id": d["request_id"],
+            "category": d.get("category") or "Relief Supplies",
             "status": d["status"],
             "quantity": d["quantity"],
             "dropoff_location": d.get("dropoff_location"),
+            "pickup_instructions": d.get("pickup_instructions"),
         }
         for d in items
         if d.get("status") in {"ASSIGNED", "PICKED_UP", "OUT_FOR_DELIVERY", "RETURN_PENDING"}
@@ -611,21 +613,34 @@ def _format_whatsapp_reply(result: dict[str, Any]) -> str:
     if outcome == "TASKS_LISTED":
         tasks = result.get("tasks") or []
         if not tasks:
-            return "WinterConnect: You have no active deliveries assigned right now."
-        lines = ["WinterConnect Assigned Deliveries:"]
-        for t in tasks[:10]:
-            lines.append(
-                f"- {t['delivery_id']} ({t['status']}): {t['quantity']} units -> {t.get('dropoff_location') or 'Shelter'}"
+            return "✅ *WinterConnect*\nYou have no pending deliveries assigned right now."
+        blocks: list[str] = []
+        for idx, t in enumerate(tasks[:5], start=1):
+            cat = str(t.get("category") or "units").replace("_", " ").title()
+            blocks.append(
+                "\n".join(
+                    [
+                        f"*{idx}. {t['delivery_id']}*",
+                        f"Status: `{t['status']}`",
+                        f"Supply: {t['quantity']} {cat}",
+                        f"Drop-off: {t.get('dropoff_location') or 'Shelter'}",
+                    ]
+                )
             )
-        lines.append("Reply 'DETAILS <DELIVERY_ID>' to inspect a delivery.")
-        return "\n".join(lines)
+        return "\n\n".join(blocks)
     if outcome == "DETAILS_FETCHED":
         d = result.get("delivery") or {}
-        return (
-            f"Delivery {d.get('delivery_id')}: {d.get('quantity')} {d.get('category')} "
-            f"[{d.get('status')}]\nDrop-off: {d.get('dropoff_location')}\n"
-            f"Pickup: {d.get('pickup_instructions')}"
-        )
+        cat = str(d.get("category") or "units").replace("_", " ").title()
+        lines = [
+            f"Status: `{d.get('status')}`",
+            f"Supply: {d.get('quantity')} {cat}",
+            f"Drop-off: {d.get('dropoff_location') or 'Shelter'}",
+        ]
+        if d.get("dropoff_landmark"):
+            lines.append(f"Landmark: {d.get('dropoff_landmark')}")
+        if d.get("pickup_instructions"):
+            lines.append(f"Pickup: {d.get('pickup_instructions')}")
+        return "\n".join(lines)
     if outcome == "CALL_CONSENT_REQUIRED":
         return "WinterConnect: Confirm below to receive an automated AI voice call on your verified number."
     if outcome == "VAPI_CALL_TRIGGERED":
@@ -662,6 +677,35 @@ def _send_webhook_reply(
             target_e164,
             volunteer_name=volunteer_name,
             intro_text=reply_text,
+            http_post=http_post,
+        )
+    elif outcome == "TASKS_LISTED" and (result.get("tasks") or []):
+        tasks = result["tasks"]
+        buttons: list[tuple[str, str]] = [
+            (f"DETAILS:{t['delivery_id']}", f"View {t['delivery_id']}"[:20])
+            for t in tasks[:3]
+        ]
+        if len(buttons) < 3:
+            buttons.append(("MENU_CALL_AI", "Call AI Assistant"))
+        delivery = send_whatsapp_interactive_buttons(
+            target_e164,
+            header_text=f"Pending Tasks ({len(tasks)})",
+            body_text=reply_text,
+            buttons=buttons,
+            footer_text="Tap a button below for pickup details",
+            http_post=http_post,
+        )
+    elif outcome == "DETAILS_FETCHED":
+        deliv_id = (result.get("delivery") or {}).get("delivery_id") or ""
+        delivery = send_whatsapp_interactive_buttons(
+            target_e164,
+            header_text=f"Delivery {deliv_id}" if deliv_id else "Delivery Details",
+            body_text=reply_text,
+            buttons=[
+                ("MENU_TASKS", "View Assigned Tasks"),
+                ("MENU_CALL_AI", "Call AI Assistant"),
+            ],
+            footer_text="Read-only delivery instructions",
             http_post=http_post,
         )
     elif outcome == "CALL_CONSENT_REQUIRED":

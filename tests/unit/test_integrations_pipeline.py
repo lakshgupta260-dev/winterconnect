@@ -292,7 +292,10 @@ def test_whatsapp_template_link_retryable_dedup_and_readonly_menu(aws_mock, monk
     )
     assert retry_ok["processed"][0]["outcome"] == "STATUS_CALLBACK_ACK"
     assert retry_ok["processed"][1]["outcome"] == "TASKS_LISTED"
-    assert "DL-10" in outbound_msgs[-1][1]["text"]["body"]
+    tasks_interactive = outbound_msgs[-1][1]["interactive"]
+    assert "DL-10" in tasks_interactive["body"]["text"]
+    assert tasks_interactive["action"]["buttons"][0]["reply"]["id"] == "DETAILS:DL-10"
+    assert tasks_interactive["action"]["buttons"][0]["reply"]["title"] == "View DL-10"
 
     # Replay of a successfully PROCESSED event is deduplicated
     dup_hook = handle_meta_webhook(
@@ -505,8 +508,11 @@ def test_vapi_verified_phone_consent_post_call_and_trusted_context_auth(aws_mock
         def __exit__(self, *args):
             return False
 
+    seen_ua: list[str | None] = []
+
     def _flaky_urlopen(req, timeout=10):
         attempts["count"] += 1
+        seen_ua.append(req.get_header("User-agent"))
         if attempts["count"] < 3:
             raise urllib.error.HTTPError(req.full_url, 503, "Service Unavailable", {}, io.BytesIO(b'{"error":"busy"}'))
         return _FakeResp(b'{"id":"call_retry_ok","status":"queued"}')
@@ -520,6 +526,7 @@ def test_vapi_verified_phone_consent_post_call_and_trusted_context_auth(aws_mock
         service_name="Vapi",
     )
     assert attempts["count"] == 3
+    assert seen_ua[0] == "WinterConnect/1.0"
     assert retry_out["id"] == "call_retry_ok"
 
     # Seed inventory for NGO-A & NGO-B, plus a delivery for vol-2 and an open request
@@ -569,6 +576,24 @@ def test_vapi_verified_phone_consent_post_call_and_trusted_context_auth(aws_mock
             "dropoff_location": "Yamuna Pushta",
             "dropoff_landmark": "Iron Bridge",
             "recipient_confirmation_status": "UNCONFIRMED",
+        }
+    )
+    get_table("WinterConnect_Deliveries_test").put_item(
+        Item={
+            "PK": "DELIV#DL-11",
+            "SK": "META",
+            "delivery_id": "DL-11",
+            "request_id": "WR-101",
+            "volunteer_id": "vol-2",
+            "ngo_id": "NGO-A",
+            "category": "BLANKETS",
+            "quantity": 10,
+            "status": "DELIVERED",
+            "status_created_sk": "DELIVERED#2026-12-17T00:00:00+00:00",
+            "pickup_instructions": "Gate 1",
+            "dropoff_location": "Old Shelter",
+            "dropoff_landmark": "Gate 2",
+            "recipient_confirmation_status": "CONFIRMED",
         }
     )
     # Non-volunteer callers (coordinator/admin) MUST NOT trigger outbound volunteer calls or assistant context
@@ -717,7 +742,18 @@ def test_vapi_verified_phone_consent_post_call_and_trusted_context_auth(aws_mock
     )
     assert write_attempt["statusCode"] == 405
 
-    # Trusted X-Call-Id derives vol-2 / NGO-A and enforces delivery ownership & NGO inventory scoping
+    # Trusted X-Call-Id derives vol-2 / NGO-A and excludes completed DELIVERED tasks from pending tasks
+    ok_list = assistant_readonly_handler(
+        {
+            "httpMethod": "GET",
+            "resource": "/assistant/deliveries",
+            "headers": {"X-Vapi-Secret": "vapi_secret_123", "X-Call-Id": "call_status_1"},
+        }
+    )
+    assert ok_list["statusCode"] == 200
+    listed_ids = [d["delivery_id"] for d in json.loads(ok_list["body"])["deliveries"]]
+    assert listed_ids == ["DL-22"]
+
     ok_det = assistant_readonly_handler(
         {
             "httpMethod": "GET",
