@@ -72,11 +72,11 @@ All external secrets and integration config keys live in AWS Secrets Manager (`I
 - **Verify Token:** Same value as `META_VERIFY_TOKEN`
 - **Subscribed Webhook Fields:** `messages` (incoming messages, template/interactive button replies, and `statuses` callbacks)
 
-### How Zero-OTP Template + Interactive Linking Works
-1. Authenticated volunteer enters their phone number in **Volunteer Field Workspace** and clicks **Connect WhatsApp** (`POST /integrations/meta/connect/start`).
-2. Backend stores `whatsapp_link_status = PENDING`, `pending_whatsapp_number`, and a SHA-256 hashed 15-minute `link_token` in `UsersTable` (`whatsapp_verified` remains `false`).
-3. When `META_LINK_TEMPLATE_NAME` is configured, backend sends the approved **Meta Template** (`type: "template"`) via Graph API `META_GRAPH_API_VERSION` (default `v22.0`) so business-initiated messages work reliably outside the 24-hour session window. (If Meta rejects a non-template outbound message with 24h-window error `131047`, pending state is rolled back cleanly.)
-4. When the volunteer taps **Confirm & Link** in WhatsApp, the 24-hour customer service window opens and Meta sends `POST /integrations/meta/webhook`. Backend verifies `X-Hub-Signature-256`, confirms `sender == pending_whatsapp_number` and matching `token`, sets `whatsapp_verified = true` / `whatsapp_link_status = CONNECTED`, and replies immediately with the **3-option interactive menu**:
+### Direct WhatsApp Messaging & Optional Interactive Menu
+1. Authenticated active volunteer enters a valid destination mobile number (`+91` or full E.164) in the **Volunteer Communication** card of **Volunteer Field Workspace** and clicks **WhatsApp Message** (`POST /integrations/meta/connect/start`). No OTP or prior linking prerequisite is required.
+2. Backend validates and normalizes the destination number to E.164, records pending metadata in `UsersTable`, and sends the WhatsApp message via Meta Graph API `META_GRAPH_API_VERSION` (default `v22.0`). `whatsapp_verified` remains `false` after sending—outbound message acceptance returns `MESSAGE_SENT` (`message_sent: true`) and never marks the number as connected.
+3. When `META_LINK_TEMPLATE_NAME` is configured, backend sends the approved **Meta Utility Template** (`type: "template"`) so business-initiated messages deliver reliably outside the 24-hour customer service window. (If Meta rejects a non-template outbound message with 24h-window error `131047`, pending state is rolled back cleanly.)
+4. If the recipient replies or taps **Confirm & Link** on WhatsApp, Meta sends `POST /integrations/meta/webhook`. Backend verifies `X-Hub-Signature-256`, deduplicates the event, links the confirmed sender when token + sender match, and serves the **3-option read-only interactive menu**:
    - `View Assigned Tasks` (`MENU_TASKS`)
    - `Delivery Details` (`MENU_DETAILS`)
    - `Call AI Assistant` (`MENU_CALL_AI` → prompts explicit `Confirm AI Call` consent button before dialing)
@@ -93,18 +93,28 @@ All external secrets and integration config keys live in AWS Secrets Manager (`I
 
 1. Import or mirror [`backend/integrations/vapi_assistant_config.json`](../backend/integrations/vapi_assistant_config.json) in your Vapi Dashboard.
 2. Replace `<API_GATEWAY_DOMAIN>` and `<VAPI_SERVICE_SECRET>`.
-3. **Verified Phone & Explicit Consent Requirements (`POST /integrations/vapi/call` -> `POST https://api.vapi.ai/call`):**
-   - Outbound calls require a **verified** phone number (`whatsapp_verified = true` or `phone_verified = true`) and **explicit consent** (`consent: true` from the dashboard consent checkbox or the WhatsApp `Confirm AI Call` confirmation button).
+3. **Independent Destination Number, Authorization & Explicit Consent (`POST /integrations/vapi/call` -> `POST https://api.vapi.ai/call`):**
+   - Only authenticated, active, approved **volunteers** (verified via Cognito JWT + `UsersTable`) may initiate outbound calls.
+   - Prior WhatsApp/phone verification is **not** required: the volunteer can enter any valid E.164 destination phone number in the **Volunteer Communication** card and click **Call AI Assistant** (`consent: true` confirmed directly by the explicit outbound call action). Duplicate submits are protected via `Idempotency-Key`.
+   - The destination phone number controls **only** where Vapi dials—it is never used as proof of user identity for calling without `X-Call-Id`.
 4. **Trusted Call Context Authorization (No Query-Parameter Identity):**
    - Configured tools send server-resolved Vapi Liquid headers `X-Call-Id: {{call.id}}` and `X-Customer-Phone: {{customer.number}}` alongside `X-Vapi-Secret`.
-   - Backend **rejects** untrusted `volunteer_id`, `user_id`, or `ngo_id` query parameters (`403`) and derives caller + NGO identity strictly from `VAPI_CALL#<call_id>` in `SystemControlTable` + verified active user records in `UsersTable` (or verified `X-Customer-Phone`).
-5. **Strictly Read-Only `GET` Tools:**
-   - `GET /v1/assistant/deliveries` — Assigned deliveries scoped to caller volunteer.
+   - Backend **rejects** untrusted `volunteer_id`, `user_id`, or `ngo_id` query parameters (`403`) and derives caller + NGO identity strictly from server-saved `VAPI_CALL#<call_id>` in `SystemControlTable` + active approved volunteer records in `UsersTable` (or, for `X-Customer-Phone`-only lookups without `X-Call-Id`, strictly requires a verified `whatsapp_verified = true` number).
+5. **Strictly Read-Only, Tenant-Scoped `GET` Tools:**
+   - `GET /v1/assistant/deliveries` — Assigned deliveries scoped to caller volunteer (never exposes beneficiary phone numbers or internal notes).
    - `GET /v1/assistant/deliveries/{id}` — Delivery details scoped to caller volunteer.
-   - `GET /v1/assistant/requests/{id}` — Sanitized request status scoped to caller's NGO.
+   - `GET /v1/assistant/requests/{id}` — Sanitized request status strictly scoped to requests assigned to the caller's NGO (`assigned_ngo_id == caller.ngo_id`); unassigned and cross-NGO requests return `403`.
    - `GET /v1/assistant/inventory?category=...` — Strictly NGO-scoped inventory availability (`GSI2_NgoInventory`).
-   - `GET /v1/assistant/summary` — High-level operational counts for authenticated active calls.
+   - `GET /v1/assistant/summary` — High-level operational counts strictly scoped to the caller's NGO (`GSI3_NgoStatus`).
    - Any non-`GET` request to `/assistant/*` returns `405 READ_ONLY_ASSISTANT`.
 6. **Call Status & Webhooks:**
    - Vapi status events (`status-update`, `end-of-call-report`, `hang`) hit `POST /integrations/vapi/webhook` (`X-Vapi-Secret` verified).
-   - Authenticated users inspect call state via `GET /integrations/vapi/calls/{id}`.
+   - Authenticated users inspect their own call state via `GET /integrations/vapi/calls/{id}`.
+
+---
+
+## 5. Local Testing Instructions
+
+- **Backend unit & security test suite:** `python -m pytest`
+- **Frontend production bundle check:** `cd frontend && npm run build`
+- **Environment variables template:** See [`.env.example`](../.env.example) for required Meta (`META_*`) and Vapi (`VAPI_*`) keys when running SAM Local or testing integrations locally.

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import {
+  AlertCircle,
   CheckCircle2,
-  Clock,
   Loader2,
   MessageSquare,
   PhoneCall,
@@ -20,11 +20,12 @@ export function VolunteerDashboard({ user }: { user: AuthUser }) {
   const [deliveries, setDeliveries] = useState<DeliveryRecord[]>([]);
   const [showAssistedForm, setShowAssistedForm] = useState(false);
 
-  // PartVision-style phone input (10-digit local or full E.164) & interactive WhatsApp link status
+  // PartVision-style unified Volunteer Communication state (10-digit local or full +E.164)
   const [phoneDigits, setPhoneDigits] = useState("");
-  const [waLinkStatus, setWaLinkStatus] = useState<"UNLINKED" | "PENDING" | "CONNECTED">("UNLINKED");
-  const [linkedPhone, setLinkedPhone] = useState<string | null>(null);
-  const [vapiConsent, setVapiConsent] = useState(false);
+  const [commsStatus, setCommsStatus] = useState<
+    "IDLE" | "WA_SENDING" | "WA_SENT" | "WA_FAILED" | "VAPI_CALLING" | "VAPI_SUCCESS" | "VAPI_FAILED"
+  >("IDLE");
+  const [commsDetail, setCommsDetail] = useState<string | null>(null);
 
   // Action-level busy lock so buttons show spinners and prevent double submits
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -54,21 +55,22 @@ export function VolunteerDashboard({ user }: { user: AuthUser }) {
     return `+91${digitsOnly}`;
   }
 
+  function isValidPhoneInput(raw: string): boolean {
+    const e164 = normalizePhoneInput(raw);
+    return /^\+[1-9]\d{7,14}$/.test(e164);
+  }
+
   async function syncProfileStatus() {
     try {
       const profile = await api.getMyAuthProfile(user.idToken);
-      const status =
-        profile.whatsapp_link_status ||
-        (profile.whatsapp_verified ? "CONNECTED" : "UNLINKED");
-      setWaLinkStatus(status);
       const knownPhone =
         profile.whatsapp_number ||
         profile.pending_whatsapp_number ||
         profile.phone_number ||
         null;
-      setLinkedPhone(profile.whatsapp_verified ? profile.whatsapp_number || knownPhone : knownPhone);
-      if (knownPhone && !phoneDigits) {
-        setPhoneDigits(knownPhone.startsWith("+91") ? knownPhone.slice(3) : knownPhone);
+      if (knownPhone) {
+        const localDigits = knownPhone.startsWith("+91") ? knownPhone.slice(3) : knownPhone;
+        setPhoneDigits((prev) => prev || localDigits);
       }
     } catch {
       // Local dev mode or transient profile lookup errors should not block deliveries
@@ -169,63 +171,54 @@ export function VolunteerDashboard({ user }: { user: AuthUser }) {
     }
   }
 
-  async function handleConnectWhatsApp(e: React.FormEvent) {
-    e.preventDefault();
+  async function handleSendWhatsApp() {
     const e164 = normalizePhoneInput(phoneDigits);
-    if (!e164) {
-      setErr("Enter your WhatsApp phone number.");
+    if (!isValidPhoneInput(phoneDigits)) {
+      setCommsStatus("WA_FAILED");
+      setCommsDetail("Enter a valid mobile number.");
       return;
     }
-    setBusyKey("wa:connect");
-    setErr(null);
-    setMsg(null);
+    setBusyKey("wa:send");
+    setCommsStatus("WA_SENDING");
+    setCommsDetail(`Sending WhatsApp message to ${e164}...`);
     try {
       const res = await api.startWhatsappConnect(user.idToken, e164);
-      setWaLinkStatus("PENDING");
-      setLinkedPhone(res.phone_number);
-      setMsg(
-        res.delivery_mode === "LIVE"
-          ? `Interactive confirmation sent to ${res.phone_number}. Tap "Confirm & Link" in WhatsApp, then click Check Status.`
-          : `${res.message} (Mode: ${res.delivery_mode})`
+      const accepted = res.delivery_mode === "LIVE" || Boolean(res.message_sent);
+      setCommsStatus("WA_SENT");
+      setCommsDetail(
+        accepted
+          ? `Message sent to ${res.phone_number}.`
+          : res.message || `Message request accepted (${res.delivery_mode}).`
       );
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "Failed to initiate WhatsApp connection.");
+      setCommsStatus("WA_FAILED");
+      setCommsDetail(e instanceof Error ? e.message : "Failed to send WhatsApp message.");
     } finally {
       setBusyKey(null);
     }
   }
 
-  async function handleCheckWhatsAppStatus() {
-    setBusyKey("wa:status");
-    setErr(null);
-    try {
-      await syncProfileStatus();
-    } finally {
-      setBusyKey(null);
-    }
-  }
-
-  async function handleTriggerVapi() {
-    if (waLinkStatus !== "CONNECTED") {
-      setErr("Please link and verify your WhatsApp phone number before requesting an AI call.");
-      return;
-    }
-    if (!vapiConsent) {
-      setErr("Please confirm explicit consent before initiating an AI phone call.");
+  async function handleCallAiAssistant() {
+    const e164 = normalizePhoneInput(phoneDigits);
+    if (!isValidPhoneInput(phoneDigits)) {
+      setCommsStatus("VAPI_FAILED");
+      setCommsDetail("Enter a valid mobile number.");
       return;
     }
     setBusyKey("vapi:call");
-    setErr(null);
-    setMsg(null);
+    setCommsStatus("VAPI_CALLING");
+    setCommsDetail(`Calling ${e164}...`);
     try {
-      const res = await api.triggerVapiCall(user.idToken, "auto", true);
-      setMsg(
+      const res = await api.triggerVapiCall(user.idToken, e164, true, "auto");
+      setCommsStatus("VAPI_SUCCESS");
+      setCommsDetail(
         res.called
-          ? "AI Phone Assistant call initiated (Auto Hindi ↔ English Voice)."
-          : res.message || `Vapi status: ${res.mode}`
+          ? `Call initiated to ${res.recipient_phone || e164} (Auto Hindi ↔ English Voice).`
+          : res.message || `Call request submitted (${res.mode}).`
       );
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "Failed to request Vapi call.");
+      setCommsStatus("VAPI_FAILED");
+      setCommsDetail(e instanceof Error ? e.message : "Failed to start AI call.");
     } finally {
       setBusyKey(null);
     }
@@ -417,147 +410,94 @@ export function VolunteerDashboard({ user }: { user: AuthUser }) {
             )}
           </div>
 
-          {/* PartVision-style Field Comms Cards: Interactive WhatsApp Linking + Auto-Language Vapi Voice */}
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            <form onSubmit={handleConnectWhatsApp} className={`${cardCls} space-y-4`}>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-400">
-                    <MessageSquare className="h-4 w-4" />
-                  </span>
-                  <div>
-                    <h2 className="text-sm font-extrabold text-slate-900 dark:text-white">
-                      Interactive WhatsApp Link
-                    </h2>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Zero-OTP interactive confirmation via Meta Cloud API
-                    </p>
-                  </div>
-                </div>
-                {waLinkStatus === "CONNECTED" ? (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-1 text-[11px] font-bold text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
-                    <CheckCircle2 className="h-3 w-3" /> Connected
-                  </span>
-                ) : waLinkStatus === "PENDING" ? (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-bold text-amber-800 dark:bg-amber-950 dark:text-amber-300">
-                    <Clock className="h-3 w-3" /> Pending Connection
-                  </span>
-                ) : (
-                  <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                    Not Linked
-                  </span>
-                )}
-              </div>
-
+          {/* Unified Volunteer Communication Card */}
+          <div className="rounded-2xl border border-slate-200 bg-white px-5 py-4 shadow-sm dark:border-slate-800 dark:bg-slate-900 space-y-3">
+            <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
-                <label className={labelCls}>WhatsApp Mobile Number</label>
-                <div className="mt-1.5 flex overflow-hidden rounded-xl border border-slate-300 bg-white focus-within:border-sky-600 dark:border-slate-700 dark:bg-slate-950">
+                <h2 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                  Volunteer Communication
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  Send a WhatsApp briefing menu or start a bilingual read-only AI voice call.
+                </p>
+              </div>
+              <span className="inline-flex items-center gap-1 rounded-full bg-sky-100 px-2.5 py-1 text-[11px] font-bold text-sky-800 dark:bg-sky-950 dark:text-sky-300">
+                <Sparkles className="h-3 w-3" /> Auto Hindi ↔ English Voice
+              </span>
+            </div>
+
+            <div className="space-y-2.5">
+              <div>
+                <label className={labelCls}>Mobile Number</label>
+                <div className="mt-1 flex overflow-hidden rounded-xl border border-slate-300 bg-white focus-within:border-sky-600 dark:border-slate-700 dark:bg-slate-950">
                   <span className="inline-flex items-center border-r border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
                     +91
                   </span>
                   <input
                     type="tel"
-                    required
                     value={phoneDigits}
                     onChange={(e) => setPhoneDigits(e.target.value)}
                     placeholder="9876543210 (or full +E.164)"
-                    className="w-full bg-transparent px-3 py-2.5 text-sm text-slate-900 focus:outline-none dark:text-white"
+                    className="w-full bg-transparent px-3 py-2 text-sm text-slate-900 focus:outline-none dark:text-white"
                   />
                 </div>
-                <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
-                  {waLinkStatus === "CONNECTED" && linkedPhone
-                    ? `Verified number: ${linkedPhone}. Tap menu buttons in WhatsApp for tasks, details, or AI calls.`
-                    : waLinkStatus === "PENDING"
-                    ? "Open WhatsApp and tap Confirm & Link on the WinterConnect message to activate."
-                    : "We'll send an interactive button prompt directly to your WhatsApp—no OTP typing required."}
-                </p>
               </div>
 
-              <div className="flex flex-wrap gap-2">
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                 <button
-                  type="submit"
-                  disabled={busyKey !== null}
-                  className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-white hover:bg-emerald-700 disabled:opacity-50"
+                  type="button"
+                  disabled={busyKey !== null || !isValidPhoneInput(phoneDigits)}
+                  onClick={handleSendWhatsApp}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold uppercase tracking-wider text-white shadow-sm transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  {busyKey === "wa:connect" && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                  {busyKey === "wa:connect" ? "Sending Link..." : "Connect WhatsApp"}
+                  <span className="flex h-5 w-5 items-center justify-center rounded-md bg-white/15">
+                    {busyKey === "wa:send" ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <MessageSquare className="h-3.5 w-3.5" />
+                    )}
+                  </span>
+                  {busyKey === "wa:send" ? "Sending message..." : "WhatsApp Message"}
                 </button>
-                {waLinkStatus === "PENDING" && (
-                  <button
-                    type="button"
-                    disabled={busyKey !== null}
-                    onClick={handleCheckWhatsAppStatus}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3.5 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-                  >
-                    <RefreshCw className={`h-3.5 w-3.5 ${busyKey === "wa:status" ? "animate-spin" : ""}`} />
-                    Check Status
-                  </button>
-                )}
-              </div>
-            </form>
 
-            <div className={`${cardCls} flex flex-col justify-between space-y-4`}>
-              <div className="space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-sky-50 text-sky-700 dark:bg-sky-950/60 dark:text-sky-400">
-                      <PhoneCall className="h-4 w-4" />
-                    </span>
-                    <div>
-                      <h2 className="text-sm font-extrabold text-slate-900 dark:text-white">
-                        Vapi AI Phone Assistant
-                      </h2>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                        Strictly read-only voice briefings on your verified line
-                      </p>
-                    </div>
-                  </div>
-                  <span className="inline-flex items-center gap-1 rounded-full bg-sky-100 px-2.5 py-1 text-[11px] font-bold text-sky-800 dark:bg-sky-950 dark:text-sky-300">
-                    <Sparkles className="h-3 w-3" /> Auto Hindi ↔ English Voice
+                <button
+                  type="button"
+                  disabled={busyKey !== null || !isValidPhoneInput(phoneDigits)}
+                  onClick={handleCallAiAssistant}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-sky-700 px-4 py-2 text-xs font-bold uppercase tracking-wider text-white shadow-sm transition-colors hover:bg-sky-800 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-sky-600 dark:hover:bg-sky-500"
+                >
+                  <span className="flex h-5 w-5 items-center justify-center rounded-md bg-white/15">
+                    {busyKey === "vapi:call" ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <PhoneCall className="h-3.5 w-3.5" />
+                    )}
                   </span>
-                </div>
-
-                <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs dark:border-slate-800 dark:bg-slate-950">
-                  <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    Verified Call Destination
-                  </div>
-                  <div className="mt-0.5 font-semibold text-slate-900 dark:text-white">
-                    {waLinkStatus === "CONNECTED" && linkedPhone
-                      ? linkedPhone
-                      : "Verify your WhatsApp number first"}
-                  </div>
-                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                    Speak naturally in English, Hindi, or Hinglish—Vapi switches languages automatically mid-call.
-                  </p>
-                </div>
-
-                <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs text-slate-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
-                  <input
-                    type="checkbox"
-                    checked={vapiConsent}
-                    onChange={(e) => setVapiConsent(e.target.checked)}
-                    className="mt-0.5 h-4 w-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500"
-                  />
-                  <span>
-                    I explicitly consent to receive an automated read-only AI voice call on my verified phone number.
-                  </span>
-                </label>
+                  {busyKey === "vapi:call" ? "Calling..." : "Call AI Assistant"}
+                </button>
               </div>
-
-              <button
-                type="button"
-                disabled={busyKey !== null || waLinkStatus !== "CONNECTED" || !vapiConsent}
-                onClick={handleTriggerVapi}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-sky-700 px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-white hover:bg-sky-800 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-sky-600 dark:hover:bg-sky-500"
-              >
-                {busyKey === "vapi:call" ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <PhoneCall className="h-3.5 w-3.5" />
-                )}
-                {busyKey === "vapi:call" ? "Initiating AI Call..." : "Request AI Call"}
-              </button>
             </div>
+
+            {commsStatus !== "IDLE" && commsDetail && (
+              <div
+                className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium ${
+                  commsStatus === "WA_FAILED" || commsStatus === "VAPI_FAILED"
+                    ? "border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-800/80 dark:bg-rose-950/50 dark:text-rose-300"
+                    : commsStatus === "WA_SENDING" || commsStatus === "VAPI_CALLING"
+                    ? "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800/80 dark:bg-amber-950/50 dark:text-amber-300"
+                    : "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800/80 dark:bg-emerald-950/50 dark:text-emerald-300"
+                }`}
+              >
+                {commsStatus === "WA_FAILED" || commsStatus === "VAPI_FAILED" ? (
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                ) : commsStatus === "WA_SENDING" || commsStatus === "VAPI_CALLING" ? (
+                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                )}
+                <span>{commsDetail}</span>
+              </div>
+            )}
           </div>
         </>
       )}

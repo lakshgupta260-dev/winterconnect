@@ -16,6 +16,7 @@ from auth.handler import get_me_handler
 from integrations._http import post_json_with_retries
 from integrations.handler import (
     assistant_readonly_handler,
+    meta_connect_start_handler,
     meta_connect_verify_handler,
     meta_webhook_handler,
     vapi_call_handler,
@@ -101,6 +102,17 @@ def test_whatsapp_template_link_retryable_dedup_and_readonly_menu(aws_mock, monk
     assert good_challenge["headers"]["Content-Type"] == "text/plain"
     assert good_challenge["body"] == "9988"
 
+    # Unauthenticated & invalid destination number checks for Meta WhatsApp connect
+    unauth_wa = meta_connect_start_handler(
+        {"httpMethod": "POST", "body": json.dumps({"phone_number": "+919876543210"})}
+    )
+    assert unauth_wa["statusCode"] == 401
+
+    invalid_wa = meta_connect_start_handler(
+        _auth_event("vol-1", "volunteer", body={"phone_number": "not-a-phone"})
+    )
+    assert invalid_wa["statusCode"] == 400
+
     # 2. Meta API failure during connect rolls back PENDING and never marks connected
     with pytest.raises(ExternalServiceError):
         start_whatsapp_connect(
@@ -129,10 +141,13 @@ def test_whatsapp_template_link_retryable_dedup_and_readonly_menu(aws_mock, monk
         actor=vol_actor,
         http_post=lambda url, hdrs, body: outbound_msgs.append((url, body)) or {"messages": [{"id": "wamid.out.1"}]},
     )
-    assert start_res["status"] == "PENDING_CONNECTION"
+    assert start_res["status"] == "MESSAGE_SENT"
+    assert start_res["message_sent"] is True
     assert start_res["link_message_type"] == "template"
     assert start_res["whatsapp_verified"] is False
     assert "dev_otp" not in start_res
+    me_after_send = json.loads(get_me_handler(_auth_event("vol-1", "volunteer"))["body"])
+    assert me_after_send["whatsapp_verified"] is False
     assert outbound_msgs[0][0] == "https://graph.facebook.com/v22.0/123456789/messages"
     sent_payload = outbound_msgs[0][1]
     assert sent_payload["type"] == "template"
@@ -389,11 +404,83 @@ def test_vapi_verified_phone_consent_post_call_and_trusted_context_auth(aws_mock
     fake_bedrock.converse.side_effect = ClientError({"Error": {"Code": "ThrottlingException"}}, "Converse")
     monkeypatch.setattr("ai.analyzer._get_bedrock_client", lambda: fake_bedrock)
 
-    # Unverified phone number MUST NOT be called by Vapi
+    # Unauthenticated & unauthorized callers cannot initiate Vapi calls
+    unauth_vapi = vapi_call_handler(
+        {"httpMethod": "POST", "body": json.dumps({"phone_number": "+919800000099", "consent": True})}
+    )
+    assert unauth_vapi["statusCode"] == 401
+    coord_vapi = vapi_call_handler(
+        _auth_event("coord-1", "coordinator", body={"phone_number": "+919800000099", "consent": True})
+    )
+    assert coord_vapi["statusCode"] == 403
+
+    # Unverified volunteer with valid entered destination number CAN request a Vapi call (without WhatsApp verification)
     _seed_volunteer("vol-unverified", phone="+919800000099", verified=False)
-    unverified_resp = vapi_call_handler(_auth_event("vol-unverified", "volunteer", body={"consent": True}))
-    assert unverified_resp["statusCode"] == 400
-    assert "verified phone number" in json.loads(unverified_resp["body"])["error"]["message"].lower()
+    bad_num_vapi = vapi_call_handler(
+        _auth_event("vol-unverified", "volunteer", body={"phone_number": "123", "consent": True})
+    )
+    assert bad_num_vapi["statusCode"] == 400
+
+    unverified_captured = []
+    unverified_call = initiate_vapi_call(
+        {"phone_number": "+919800000099", "consent": True},
+        actor=Actor(
+            user_id="vol-unverified",
+            email="vol-unverified@ngo.org",
+            role="volunteer",
+            ngo_id="NGO-A",
+            name="Unverified Vol",
+            active=True,
+        ),
+        operation_id="op-vapi-unverified-1",
+        http_post=lambda url, hdrs, body: unverified_captured.append((url, body))
+        or {"id": "call_unverified_1", "status": "queued"},
+    )
+    assert unverified_call["called"] is True
+    assert unverified_call["recipient_phone"] == "+919800000099"
+    assert len(unverified_captured) == 1
+
+    # Duplicate Idempotency-Key replays cached response without calling Vapi twice
+    replay_call = initiate_vapi_call(
+        {"phone_number": "+919800000099", "consent": True},
+        actor=Actor(
+            user_id="vol-unverified",
+            email="vol-unverified@ngo.org",
+            role="volunteer",
+            ngo_id="NGO-A",
+            name="Unverified Vol",
+            active=True,
+        ),
+        operation_id="op-vapi-unverified-1",
+        http_post=lambda url, hdrs, body: (_ for _ in ()).throw(AssertionError("Should not call Vapi twice")),
+    )
+    assert replay_call["call_id"] == "call_unverified_1"
+
+    # Unverified destination number stays unverified in UsersTable and cannot authenticate X-Customer-Phone alone
+    unverified_user_rec = get_table("WinterConnect_Users_test").get_item(Key={"PK": "USER#vol-unverified", "SK": "META"})["Item"]
+    assert unverified_user_rec.get("whatsapp_verified") is not True
+    unverified_phone_only = assistant_readonly_handler(
+        {
+            "httpMethod": "GET",
+            "resource": "/assistant/deliveries",
+            "headers": {"X-Vapi-Secret": "vapi_secret_123", "X-Customer-Phone": "+919800000099"},
+        }
+    )
+    assert unverified_phone_only["statusCode"] == 403
+
+    # Trusted server-created X-Call-Id grants read-only access for that initiated call
+    unverified_by_call_id = assistant_readonly_handler(
+        {
+            "httpMethod": "GET",
+            "resource": "/assistant/deliveries",
+            "headers": {
+                "X-Vapi-Secret": "vapi_secret_123",
+                "X-Call-Id": "call_unverified_1",
+                "X-Customer-Phone": "+919800000099",
+            },
+        }
+    )
+    assert unverified_by_call_id["statusCode"] == 200
 
     # Verified volunteer requires explicit consent=true
     _seed_volunteer("vol-2", ngo_id="NGO-A", phone="+919800000002", verified=True)
@@ -484,7 +571,33 @@ def test_vapi_verified_phone_consent_post_call_and_trusted_context_auth(aws_mock
             "recipient_confirmation_status": "UNCONFIRMED",
         }
     )
-    req_id = json.loads(
+    # Non-volunteer callers (coordinator/admin) MUST NOT trigger outbound volunteer calls or assistant context
+    get_table("WinterConnect_Users_test").put_item(
+        Item={
+            "PK": "USER#coord-a",
+            "SK": "META",
+            "user_id": "coord-a",
+            "role": "coordinator",
+            "ngo_id": "NGO-A",
+            "name": "Coord A",
+            "active": True,
+            "whatsapp_number": "+919800000077",
+            "whatsapp_verified": True,
+        }
+    )
+    coord_call_resp = vapi_call_handler(_auth_event("coord-a", "coordinator", ngo_id="NGO-A", body={"consent": True}))
+    assert coord_call_resp["statusCode"] == 403
+    coord_asst_resp = assistant_readonly_handler(
+        {
+            "httpMethod": "GET",
+            "resource": "/assistant/summary",
+            "headers": {"X-Vapi-Secret": "vapi_secret_123", "X-Customer-Phone": "+919800000077"},
+        }
+    )
+    assert coord_asst_resp["statusCode"] == 403
+
+    # Seed one unassigned request, one NGO-A critical/approved request, and one NGO-B critical/approved request
+    unassigned_req_id = json.loads(
         create_request_handler(
             {
                 "body": json.dumps(
@@ -500,6 +613,51 @@ def test_vapi_verified_phone_consent_post_call_and_trusted_context_auth(aws_mock
             }
         )["body"]
     )["request_id"]
+    ngo_a_req_id = json.loads(
+        create_request_handler(
+            {
+                "body": json.dumps(
+                    {
+                        "location_text": "Kashmere Gate",
+                        "category": "BLANKETS",
+                        "required_qty": 20,
+                        "people_affected": 20,
+                        "urgency_reported": "CRITICAL",
+                        "description": "Urgent blankets needed.",
+                    }
+                )
+            }
+        )["body"]
+    )["request_id"]
+    ngo_b_req_id = json.loads(
+        create_request_handler(
+            {
+                "body": json.dumps(
+                    {
+                        "location_text": "Rohini Camp",
+                        "category": "BLANKETS",
+                        "required_qty": 30,
+                        "people_affected": 30,
+                        "urgency_reported": "CRITICAL",
+                        "description": "Urgent shelter blankets.",
+                    }
+                )
+            }
+        )["body"]
+    )["request_id"]
+    req_table = get_table("WinterConnect_Requests_test")
+    req_table.update_item(
+        Key={"PK": f"REQ#{ngo_a_req_id}", "SK": "META"},
+        UpdateExpression="SET assigned_ngo_id = :ngo, #st = :st, ngo_status_sk = :nsk",
+        ExpressionAttributeNames={"#st": "status"},
+        ExpressionAttributeValues={":ngo": "NGO-A", ":st": "APPROVED", ":nsk": "APPROVED#2026-12-18T00:00:00+00:00"},
+    )
+    req_table.update_item(
+        Key={"PK": f"REQ#{ngo_b_req_id}", "SK": "META"},
+        UpdateExpression="SET assigned_ngo_id = :ngo, #st = :st, ngo_status_sk = :nsk",
+        ExpressionAttributeNames={"#st": "status"},
+        ExpressionAttributeValues={":ngo": "NGO-B", ":st": "UNDER_REVIEW", ":nsk": "UNDER_REVIEW#2026-12-18T00:00:00+00:00"},
+    )
 
     # Initiate outbound Vapi call -> calls POST https://api.vapi.ai/call and saves trusted call context
     captured = []
@@ -532,6 +690,16 @@ def test_vapi_verified_phone_consent_post_call_and_trusted_context_auth(aws_mock
         }
     )
     assert spoof_qs["statusCode"] == 403
+
+    spoof_user_qs = assistant_readonly_handler(
+        {
+            "httpMethod": "GET",
+            "resource": "/assistant/deliveries",
+            "queryStringParameters": {"user_id": "vol-2"},
+            "headers": {"X-Vapi-Secret": "vapi_secret_123", "X-Call-Id": "call_status_1"},
+        }
+    )
+    assert spoof_user_qs["statusCode"] == 403
 
     spoof_ngo_qs = assistant_readonly_handler(
         {
@@ -586,23 +754,49 @@ def test_vapi_verified_phone_consent_post_call_and_trusted_context_auth(aws_mock
     assert len(inv_items) == 1
     assert inv_items[0]["ngo_id"] == "NGO-A"
 
-    # Summary & Request lookup work under trusted X-Call-Id
+    # Summary is strictly scoped to caller's NGO (NGO-A: 0 critical under_review, 1 approved; excludes unassigned & NGO-B)
+    summary_resp = assistant_readonly_handler(
+        {
+            "httpMethod": "GET",
+            "resource": "/assistant/summary",
+            "headers": {"X-Vapi-Secret": "vapi_secret_123", "X-Call-Id": "call_status_1"},
+        }
+    )
+    assert summary_resp["statusCode"] == 200
+    summary_data = json.loads(summary_resp["body"])
+    assert summary_data["ngo_id"] == "NGO-A"
+    assert summary_data["critical_under_review_count"] == 0
+    assert summary_data["approved_awaiting_allocation_count"] == 1
+
+    # Unassigned & cross-NGO requests are denied (403); assigned NGO-A request returns 200
     assert (
         assistant_readonly_handler(
             {
                 "httpMethod": "GET",
-                "resource": "/assistant/summary",
+                "resource": "/assistant/requests/{id}",
+                "pathParameters": {"id": unassigned_req_id},
                 "headers": {"X-Vapi-Secret": "vapi_secret_123", "X-Call-Id": "call_status_1"},
             }
         )["statusCode"]
-        == 200
+        == 403
     )
     assert (
         assistant_readonly_handler(
             {
                 "httpMethod": "GET",
                 "resource": "/assistant/requests/{id}",
-                "pathParameters": {"id": req_id},
+                "pathParameters": {"id": ngo_b_req_id},
+                "headers": {"X-Vapi-Secret": "vapi_secret_123", "X-Call-Id": "call_status_1"},
+            }
+        )["statusCode"]
+        == 403
+    )
+    assert (
+        assistant_readonly_handler(
+            {
+                "httpMethod": "GET",
+                "resource": "/assistant/requests/{id}",
+                "pathParameters": {"id": ngo_a_req_id},
                 "headers": {"X-Vapi-Secret": "vapi_secret_123", "X-Call-Id": "call_status_1"},
             }
         )["statusCode"]

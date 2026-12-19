@@ -24,6 +24,7 @@ from integrations.vapi import (
 )
 from shared.auth import require_actor
 from shared.errors import ValidationError
+from shared.idempotency import extract_idempotency_key
 from shared.logging_utils import log_event
 from shared.responses import error_response, json_response, ok
 from shared.validation import parse_json_body
@@ -72,9 +73,10 @@ def meta_webhook_handler(event: dict[str, Any], _context: Any = None) -> dict[st
 
 def vapi_call_handler(event: dict[str, Any], _context: Any = None) -> dict[str, Any]:
     try:
-        actor = require_actor(event, allowed_roles={"volunteer", "coordinator", "admin"})
+        actor = require_actor(event, allowed_roles={"volunteer"})
         body = parse_json_body(event)
-        return ok(initiate_vapi_call(body, actor=actor))
+        op_id = extract_idempotency_key(event, body, required=False)
+        return ok(initiate_vapi_call(body, actor=actor, operation_id=op_id))
     except Exception as exc:  # noqa: BLE001
         log_event("WARNING", "vapi_call_error", error=str(exc))
         return error_response(exc, request_id=_gw_req_id(event))

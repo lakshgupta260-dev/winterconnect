@@ -280,11 +280,13 @@ export const api = {
   // Integrations (WhatsApp & Vapi)
   startWhatsappConnect(token: string, phoneNumber: string) {
     return requestJson<{
-      status: "PENDING_CONNECTION";
+      status: "MESSAGE_SENT" | "MOCKED_NO_CREDENTIALS" | "PENDING_CONNECTION";
+      message_sent?: boolean;
+      link_message_type?: string;
       phone_number: string;
       whatsapp_verified: boolean;
-      whatsapp_link_status: "PENDING";
-      expires_at: string;
+      whatsapp_link_status: "PENDING" | "CONNECTED" | "NOT_LINKED";
+      expires_at?: string;
       delivery_mode: string;
       message: string;
     }>("/integrations/meta/connect/start", {
@@ -295,17 +297,25 @@ export const api = {
   },
   triggerVapiCall(
     token: string,
-    language: "auto" | "en" | "hi" | "hinglish" = "auto",
-    consent: boolean = false
+    phoneNumber: string,
+    consent: boolean = false,
+    language: "auto" | "en" | "hi" | "hinglish" = "auto"
   ) {
-    return requestJson<{ status: string; called: boolean; mode: string; language?: string; message?: string }>(
-      "/integrations/vapi/call",
-      {
-        method: "POST",
-        token,
-        body: { consent, consent_channel: "web_dashboard", language },
-      }
-    );
+    return requestJson<{
+      status: string;
+      called: boolean;
+      mode: string;
+      call_id?: string;
+      call_status?: string;
+      recipient_phone?: string;
+      language?: string;
+      message?: string;
+    }>("/integrations/vapi/call", {
+      method: "POST",
+      token,
+      idempotent: true,
+      body: { phone_number: phoneNumber, consent, consent_channel: "web_dashboard", language },
+    });
   },
 
   // Auth Self-Registration Profile Sync & Session Verification

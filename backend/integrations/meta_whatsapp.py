@@ -345,14 +345,19 @@ def start_whatsapp_connect(
         link_message_type=link_message_type,
     )
     return {
-        "status": "PENDING_CONNECTION",
+        "status": "MESSAGE_SENT" if delivery["mode"] == "LIVE" else "MOCKED_NO_CREDENTIALS",
+        "message_sent": delivery["mode"] == "LIVE",
         "phone_number": phone,
         "whatsapp_verified": False,
         "whatsapp_link_status": "PENDING",
         "expires_at": expires_at,
         "delivery_mode": delivery["mode"],
         "link_message_type": link_message_type,
-        "message": "Confirmation sent on WhatsApp. Tap 'Confirm & Link' in WhatsApp to activate.",
+        "message": (
+            f"WhatsApp message sent to {phone}. Tap 'Confirm & Link' in WhatsApp to link your menu."
+            if delivery["mode"] == "LIVE"
+            else "Meta credentials are not configured yet; outbound WhatsApp message was simulated."
+        ),
     }
 
 

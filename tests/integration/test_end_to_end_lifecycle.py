@@ -95,7 +95,9 @@ def test_full_end_to_end_request_to_whatsapp_delivery_vapi_and_confirmation(aws_
         actor=vol_actor,
         http_post=lambda url, hdrs, body: sent_wa.append(body) or {"messages": [{"id": "wamid.out.0"}]},
     )
-    assert start_res["status"] == "PENDING_CONNECTION"
+    assert start_res["status"] == "MESSAGE_SENT"
+    assert start_res["whatsapp_link_status"] == "PENDING"
+    assert start_res["whatsapp_verified"] is False
     link_btn_id = sent_wa[0]["interactive"]["action"]["buttons"][0]["reply"]["id"]
     link_hook_body = json.dumps(
         {
