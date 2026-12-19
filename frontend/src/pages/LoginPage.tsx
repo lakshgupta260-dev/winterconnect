@@ -1,5 +1,6 @@
 import React, { useState } from "react";
-import { AlertCircle, ArrowRight, Building2, CheckCircle2, Loader2, MailCheck, Shield, Truck } from "lucide-react";
+import { AlertCircle, ArrowRight, Building2, CheckCircle2, Loader2, MailCheck, Shield, Snowflake, Truck } from "lucide-react";
+import { ImpactOverviewSection } from "../components/ImpactOverviewSection";
 import { useAuth } from "../hooks/useAuth";
 import type { UserRole } from "../types/api";
 
@@ -193,7 +194,8 @@ export function LoginPage({ onSuccess, onGoPublicRequest, onGoTrack }: LoginPage
     "mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-sky-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white";
 
   return (
-    <div className="mx-auto grid max-w-6xl grid-cols-1 items-center gap-12 py-6 lg:grid-cols-12">
+    <div className="mx-auto max-w-6xl">
+      <div className="grid grid-cols-1 items-center gap-12 py-6 lg:grid-cols-12">
       {/* Left Hero — Editorial layout with Day/Night support */}
       <div className="space-y-6 lg:col-span-7">
         <div className="inline-flex items-center gap-2 rounded-full border border-sky-200 bg-sky-50 px-3 py-1 text-xs font-semibold text-sky-800 dark:border-sky-800 dark:bg-sky-950/70 dark:text-sky-300">
@@ -531,6 +533,42 @@ export function LoginPage({ onSuccess, onGoPublicRequest, onGoTrack }: LoginPage
           )}
         </div>
       </div>
+      </div>
+
+      <ImpactOverviewSection />
+
+      <footer className="mt-12 flex flex-col items-start justify-between gap-4 border-t border-slate-200 pt-6 pb-2 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400 sm:flex-row sm:items-center">
+        <div className="flex items-center gap-2.5">
+          <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-sky-600 text-white">
+            <Snowflake className="h-4 w-4" />
+          </span>
+          <div>
+            <span className="font-bold text-slate-800 dark:text-slate-200">WinterConnect</span>
+            <span className="mx-2">·</span>
+            <span>AI Winter-Relief &amp; Logistics Coordination Platform</span>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-4">
+          {onGoPublicRequest && (
+            <button
+              type="button"
+              onClick={onGoPublicRequest}
+              className="font-semibold hover:text-sky-600 dark:hover:text-sky-400"
+            >
+              Request Help
+            </button>
+          )}
+          {onGoTrack && (
+            <button
+              type="button"
+              onClick={onGoTrack}
+              className="font-semibold hover:text-sky-600 dark:hover:text-sky-400"
+            >
+              Track &amp; Confirm
+            </button>
+          )}
+        </div>
+      </footer>
     </div>
   );
 }
