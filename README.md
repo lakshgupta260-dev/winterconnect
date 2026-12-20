@@ -4,6 +4,16 @@
 
 WinterConnect connects people in urgent winter need—including individuals without smartphones or internet access—with verified NGOs, multi-hub relief warehouses, and field volunteers. It combines accessible no-login intake, **Amazon Bedrock** AI triage, **transaction-safe 6-bucket inventory**, **explainable warehouse allocation**, **Meta WhatsApp Cloud API** interactive task cards, and a **bilingual (Auto Hindi ↔ English / Hinglish) Vapi AI Voice Assistant** on a serverless AWS architecture.
 
+## Live Deployment
+
+- **Live Web App (Amazon CloudFront + Private S3 via OAC):** **https://d1pcauhyhf92n.cloudfront.net**
+- **AWS Region:** `us-east-1` (`winterconnect-dev` SAM stack + API Gateway + Cognito + DynamoDB + Bedrock + S3)
+- **What evaluators can try directly on the live URL:**
+  - **Request Help** (zero-login public or volunteer-assisted request submission with live Amazon Bedrock AI triage)
+  - **Track & Confirm** (check live request status and deliveries with a Request ID & Tracking Code)
+  - **Staff Portal → Create Profile** (Volunteer Cognito OTP self-registration, and Coordinator signup gated by Admin `PENDING_APPROVAL`)
+  - *For full multi-role testing including Admin approvals without requiring live Admin credentials, see **Option A (Offline Local Demo)** below.*
+
 ---
 
 ## Why WinterConnect
@@ -24,7 +34,8 @@ WinterConnect connects people in urgent winter need—including individuals with
 
 ```mermaid
 flowchart LR
-    U[Public / Staff Browser<br/>React + TypeScript + Tailwind] -->|HTTPS REST| APIGW[Amazon API Gateway]
+    U[Public / Staff Browser<br/>React + TypeScript + Tailwind] -->|HTTPS| CF[Amazon CloudFront + S3<br/>Static Web Hosting via OAC]
+    U -->|HTTPS REST| APIGW[Amazon API Gateway]
     U -->|Auth / OTP| COG[Amazon Cognito User Pool]
     U -->|Direct Presigned Upload| S3[(Amazon S3<br/>Proofs & Attachments)]
 
@@ -38,6 +49,7 @@ flowchart LR
 ```
 
 ### Core AWS Stack ([`infrastructure/template.yaml`](./infrastructure/template.yaml))
+- **Frontend Hosting:** Amazon CloudFront (`https://d1pcauhyhf92n.cloudfront.net`) fronting a private AES-256 encrypted Amazon S3 bucket (`PublicAccessBlock` enabled) via Origin Access Control (OAC) with HTTPS redirect and SPA fallback.
 - **Compute & API:** Amazon API Gateway (`WinterConnectApi`) backed by **46 single-purpose AWS Lambda functions** (`python3.11` + shared `WinterConnectDepsLayer`).
 - **Database:** **9 Amazon DynamoDB tables** (`PAY_PER_REQUEST`, SSE enabled) covering Requests, Inventory, Inventory Movements, Allocations, Deliveries, Demand Changes, Users, NGOs, and System Control (idempotency snapshots, webhook dedup leases, Vapi call contexts, counters, audit logs).
 - **AI & Governance:** Amazon Bedrock (`bedrock:InvokeModel` / `bedrock:Converse`), Amazon Cognito (`admin`, `coordinator`, `volunteer` groups), Amazon S3 (`UploadsBucket` with public access blocked & presigned URLs), and AWS Secrets Manager (`winterconnect/integrations/<env>`).
@@ -139,15 +151,15 @@ cd frontend
 npm run dev
 ```
 
-### Option B: Hybrid / Live AWS Deployment (AWS SAM + Local Vite)
-1. Build and deploy the serverless stack in [`infrastructure/`](./infrastructure):
+### Option B: Deploy Your Own AWS Stack (AWS SAM + S3/CloudFront or Local Vite)
+1. Build and deploy the serverless backend in [`infrastructure/`](./infrastructure):
    ```powershell
    cd infrastructure
    sam validate --lint
    sam build
    sam deploy --guided
    ```
-2. Point `frontend/.env.local` to the deployed `ApiBaseUrl`, `UserPoolId`, and `UserPoolClientId` outputs (with `VITE_LOCAL_DEV=false`) and run `npm run dev` in `frontend/`.
+2. Point `frontend/.env.local` to the deployed `ApiBaseUrl`, `UserPoolId`, and `UserPoolClientId` outputs (with `VITE_LOCAL_DEV=false`), then run `npm run dev` locally or build `npm run build` and host `frontend/dist` on S3 + CloudFront (matching `CorsAllowedOrigin`).
 3. *(Optional for live WhatsApp & Voice AI)* Populate AWS Secrets Manager (`winterconnect/integrations/<env>`) and webhooks following [`docs/INTEGRATIONS_SETUP.md`](./docs/INTEGRATIONS_SETUP.md).
 
 ---
