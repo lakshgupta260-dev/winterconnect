@@ -563,16 +563,26 @@ def assistant_get_deliveries(*, caller: dict[str, Any], include_completed: bool 
             "category": d.get("category"),
             "status": d["status"],
             "quantity": d["quantity"],
+            "pickup_instructions": d.get("pickup_instructions"),
             "dropoff_location": d.get("dropoff_location"),
+            "dropoff_landmark": d.get("dropoff_landmark"),
             "recipient_confirmation_status": d.get("recipient_confirmation_status", "UNCONFIRMED"),
         }
         for d in items
     ]
-    spoken = (
-        f"You have {len(deliveries)} pending delivery task(s)."
-        if deliveries
-        else "You have no pending delivery tasks assigned right now."
-    )
+    if deliveries:
+        details_parts = []
+        for d in deliveries[:5]:
+            cat = str(d.get("category") or "items").replace("_", " ").lower()
+            pickup = d.get("pickup_instructions") or "assigned warehouse"
+            dropoff = d.get("dropoff_location") or "shelter"
+            landmark = f" (landmark: {d['dropoff_landmark']})" if d.get("dropoff_landmark") else ""
+            details_parts.append(
+                f"{d['delivery_id']} [{d['status']}]: deliver {d['quantity']} {cat}; pickup: {pickup}; drop-off: {dropoff}{landmark}"
+            )
+        spoken = f"You have {len(deliveries)} pending delivery task(s). " + " | ".join(details_parts)
+    else:
+        spoken = "You have no pending delivery tasks assigned right now."
     return {
         "read_only": True,
         "volunteer_id": volunteer_id,

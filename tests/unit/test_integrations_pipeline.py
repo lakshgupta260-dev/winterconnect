@@ -751,8 +751,12 @@ def test_vapi_verified_phone_consent_post_call_and_trusted_context_auth(aws_mock
         }
     )
     assert ok_list["statusCode"] == 200
-    listed_ids = [d["delivery_id"] for d in json.loads(ok_list["body"])["deliveries"]]
+    listed_body = json.loads(ok_list["body"])
+    listed_ids = [d["delivery_id"] for d in listed_body["deliveries"]]
     assert listed_ids == ["DL-22"]
+    assert listed_body["deliveries"][0]["pickup_instructions"] == "Gate 1"
+    assert listed_body["deliveries"][0]["dropoff_landmark"] == "Iron Bridge"
+    assert "Gate 1" in listed_body["spoken_summary"]
 
     ok_det = assistant_readonly_handler(
         {
